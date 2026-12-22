@@ -13,5 +13,6 @@ public record ThemeImpactItem(
         double ma20GapPct,
         Map<String, Double> weights, // driverId or reactionId -> sensitivity (-1.0 ~ +1.0)
         IndicatorHelp help,
-        boolean demo
+        boolean demo,
+        String asOfDate // 마지막 관측일 (yyyy-MM-dd), 샘플 데이터면 null
 ) {}

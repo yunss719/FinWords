@@ -9,5 +9,6 @@ public record SimulatorFactor(
         int liveShock,          // -100 ~ +100 (최근 60일 변동성 대비 Z-score 정규화)
         String lowLabel,
         String highLabel,
-        IndicatorHelp help
+        IndicatorHelp help,
+        String asOfDate // 마지막 관측일 (yyyy-MM-dd), 샘플 데이터면 null
 ) {}

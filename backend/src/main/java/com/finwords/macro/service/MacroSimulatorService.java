@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class MacroSimulatorService {
 
-    public record EtfMetric(double price, double change1DPct, double ma20GapPct, boolean demo) {}
+    public record EtfMetric(double price, double change1DPct, double ma20GapPct, boolean demo, String asOfDate) {}
 
     public record LiveMacroInputs(
             // Drivers (원인 5축)
@@ -38,7 +38,11 @@ public class MacroSimulatorService {
             double copperGold, String cgChg, int riskAppetiteLevel
     ) {}
 
-    public SimulatorPayload buildPayload(LiveMacroInputs in, Function<String, EtfMetric> etfLookup) {
+    public SimulatorPayload buildPayload(
+            LiveMacroInputs in,
+            Function<String, EtfMetric> etfLookup,
+            Function<String, String> asOfLookup
+    ) {
         List<SimulatorFactor> drivers = List.of(
                 new SimulatorFactor(
                         "POLICY_RATE",
@@ -49,7 +53,8 @@ public class MacroSimulatorService {
                         in.dgs2Shock(),
                         "금리 인하 기대",
                         "금리 인상·긴축",
-                        helpFor("DGS2")
+                        helpFor("DGS2"),
+                        asOfLookup.apply("DGS2")
                 ),
                 new SimulatorFactor(
                         "OIL_SUPPLY",
@@ -60,7 +65,8 @@ public class MacroSimulatorService {
                         in.wtiShock(),
                         "유가 급락",
                         "유가 급등",
-                        helpFor("CL=F")
+                        helpFor("CL=F"),
+                        asOfLookup.apply("CL=F")
                 ),
                 new SimulatorFactor(
                         "TRADE_TARIFF",
@@ -71,7 +77,8 @@ public class MacroSimulatorService {
                         in.tariffShock(),
                         "무역 완화",
                         "관세 격화",
-                        helpFor("EPUTRADE")
+                        helpFor("EPUTRADE"),
+                        asOfLookup.apply("EPUTRADE")
                 ),
                 new SimulatorFactor(
                         "LABOR_STRESS",
@@ -82,7 +89,8 @@ public class MacroSimulatorService {
                         in.laborShock(),
                         "고용 견조",
                         "실업 증가(둔화)",
-                        helpFor("ICSA")
+                        helpFor("ICSA"),
+                        asOfLookup.apply("ICSA")
                 ),
                 new SimulatorFactor(
                         "MARKET_FEAR",
@@ -93,7 +101,8 @@ public class MacroSimulatorService {
                         in.fearShock(),
                         "심리 안정",
                         "공포 확대",
-                        helpFor("^VIX")
+                        helpFor("^VIX"),
+                        asOfLookup.apply("^VIX")
                 )
         );
 
@@ -120,7 +129,8 @@ public class MacroSimulatorService {
                                 "LABOR_STRESS", -0.25,
                                 "TRADE_TARIFF", -0.15
                         ),
-                        helpFor("NFCI")
+                        helpFor("NFCI"),
+                        asOfLookup.apply("NFCI")
                 ),
                 new CoupledReaction(
                         "REAL_YIELD",
@@ -138,7 +148,8 @@ public class MacroSimulatorService {
                                 "MARKET_FEAR", -0.20,
                                 "OIL_SUPPLY", 0.10
                         ),
-                        helpFor("DFII10")
+                        helpFor("DFII10"),
+                        asOfLookup.apply("DFII10")
                 ),
                 new CoupledReaction(
                         "INFLATION",
@@ -156,7 +167,8 @@ public class MacroSimulatorService {
                                 "POLICY_RATE", -0.45,
                                 "LABOR_STRESS", -0.45
                         ),
-                        helpFor("T10YIE")
+                        helpFor("T10YIE"),
+                        asOfLookup.apply("T10YIE")
                 ),
                 new CoupledReaction(
                         "USD_FX",
@@ -174,7 +186,8 @@ public class MacroSimulatorService {
                                 "TRADE_TARIFF", 0.40,
                                 "LABOR_STRESS", -0.25
                         ),
-                        helpFor("DX-Y.NYB")
+                        helpFor("DX-Y.NYB"),
+                        asOfLookup.apply("DX-Y.NYB")
                 ),
                 new CoupledReaction(
                         "CREDIT_RISK",
@@ -193,7 +206,8 @@ public class MacroSimulatorService {
                                 "OIL_SUPPLY", 0.20,
                                 "TRADE_TARIFF", 0.20
                         ),
-                        helpFor("BAMLH0A0HYM2")
+                        helpFor("BAMLH0A0HYM2"),
+                        asOfLookup.apply("BAMLH0A0HYM2")
                 ),
                 new CoupledReaction(
                         "RISK_APPETITE",
@@ -212,7 +226,8 @@ public class MacroSimulatorService {
                                 "OIL_SUPPLY", -0.25,
                                 "POLICY_RATE", -0.20
                         ),
-                        helpFor("COPPER_GOLD")
+                        helpFor("COPPER_GOLD"),
+                        asOfLookup.apply("COPPER_GOLD")
                 )
         );
 
@@ -556,7 +571,7 @@ public class MacroSimulatorService {
         return new ThemeImpactItem(
                 id, group, name, ticker, priceFmt,
                 m.change1DPct(), chgLabel, m.ma20GapPct(),
-                weights, help, m.demo()
+                weights, help, m.demo(), m.asOfDate()
         );
     }
 

@@ -55,6 +55,9 @@ public class YahooFinanceClient {
             }
 
             JsonNode first = result.get(0);
+            // 장중 봉은 현재 시각으로 찍히므로 KST로 변환하면 미국장이 다음 날로 밀립니다. 거래소 현지 날짜를 씁니다.
+            ZoneId exchangeZone = ZoneId.of(
+                    first.path("meta").path("exchangeTimezoneName").asText("Asia/Seoul"));
             JsonNode timestamps = first.path("timestamp");
             JsonNode closes = first.path("indicators").path("quote").path(0).path("close");
             if (!timestamps.isArray() || !closes.isArray()) {
@@ -69,7 +72,7 @@ public class YahooFinanceClient {
                     continue;
                 }
                 LocalDate date = Instant.ofEpochSecond(timestamps.get(i).asLong())
-                        .atZone(ZoneId.of("Asia/Seoul"))
+                        .atZone(exchangeZone)
                         .toLocalDate();
                 points.add(new IndicatorPoint(date.toString(), closeNode.asDouble()));
             }

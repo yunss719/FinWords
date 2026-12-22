@@ -185,7 +185,8 @@ public class MacroDataService {
                         (int) Math.round(Math.max(0, Math.min(100, fgScore))),
                         "시장 참여자의 공포·탐욕 종합 심리 지수",
                         now, !fgLive,
-                        simulatorService.helpFor("CNN_FG")
+                        simulatorService.helpFor("CNN_FG"),
+                        fgOpt.map(s -> s.asOfDate().toString()).orElse(null)
                 )
         );
 
@@ -220,7 +221,8 @@ public class MacroDataService {
                         percentile("CPIAUCSL", cpiYoY),
                         "소비자 물가 상승률 (근원 PCE " + String.format(Locale.US, "%.1f%%", pceYoY) + ")",
                         now, !liveFlag.getOrDefault("CPIAUCSL", false),
-                        simulatorService.helpFor("CPIAUCSL")
+                        simulatorService.helpFor("CPIAUCSL"),
+                        asOfDate("CPIAUCSL")
                 )
         );
 
@@ -278,7 +280,8 @@ public class MacroDataService {
                         percentile("RSP", rsp),
                         "하락 시 소수 빅테크 쏠림, 상승 시 건강한 확산",
                         now, !liveFlag.getOrDefault("RSP", false),
-                        simulatorService.helpFor("RSP_SPY")
+                        simulatorService.helpFor("RSP_SPY"),
+                        asOfDate("RSP_SPY")
                 ),
                 new IndicatorSnapshot(
                         "COPPER_GOLD", "구리 / 금 비율", "원자재", "Yahoo",
@@ -291,7 +294,8 @@ public class MacroDataService {
                         percentile("HG=F", copper),
                         "상승 시 경기 확장 기대, 하락 시 안전자산 선호",
                         now, !liveFlag.getOrDefault("HG=F", false),
-                        simulatorService.helpFor("COPPER_GOLD")
+                        simulatorService.helpFor("COPPER_GOLD"),
+                        asOfDate("COPPER_GOLD")
                 )
         );
 
@@ -317,7 +321,7 @@ public class MacroDataService {
                 copperGold, String.format(Locale.US, "%+.2f%%p (1D)", copperGoldDelta), percentile("HG=F", copper) * 2 - 100
         );
 
-        SimulatorPayload simulator = simulatorService.buildPayload(simInputs, this::etfMetric);
+        SimulatorPayload simulator = simulatorService.buildPayload(simInputs, this::etfMetric, this::asOfDate);
 
         MarketOverviewResponse response = new MarketOverviewResponse(
                 now, dataSource, regime, core, riskSignals, globalIndices, macroFx, simulator
@@ -362,7 +366,7 @@ public class MacroDataService {
         List<IndicatorPoint> pts = historyCache.get(ticker);
         double fallbackPrice = THEME_ETF_DEFAULTS.getOrDefault(ticker, 100.0);
         if (pts == null || pts.isEmpty()) {
-            return new MacroSimulatorService.EtfMetric(fallbackPrice, 0.0, 0.0, true);
+            return new MacroSimulatorService.EtfMetric(fallbackPrice, 0.0, 0.0, true, null);
         }
         double latest = pts.get(pts.size() - 1).value();
         double chg1D = prevPct(ticker, 0.0);
@@ -372,7 +376,8 @@ public class MacroDataService {
                 latest,
                 Math.round(chg1D * 100.0) / 100.0,
                 Math.round(ma20Gap * 100.0) / 100.0,
-                !liveFlag.getOrDefault(ticker, false)
+                !liveFlag.getOrDefault(ticker, false),
+                asOfDate(ticker)
         );
     }
 
@@ -490,8 +495,35 @@ public class MacroDataService {
                 value, formatted, change, changeLabel, unit,
                 signal, signalText, percentile(key, value),
                 description, updatedAt, !liveFlag.getOrDefault(key, false),
-                simulatorService.helpFor(key)
+                simulatorService.helpFor(key),
+                asOfDate(key)
         );
+    }
+
+    /**
+     * 해당 시리즈의 마지막 관측일. 샘플 데이터는 날짜가 임의 생성되므로 null을 반환합니다.
+     * 두 시리즈로 계산하는 비율 지표는 더 오래된 쪽을 기준일로 삼습니다.
+     */
+    private String asOfDate(String key) {
+        return switch (key) {
+            case "RSP_SPY" -> olderAsOfDate("RSP", "SPY");
+            case "COPPER_GOLD" -> olderAsOfDate("HG=F", "GC=F");
+            default -> {
+                List<IndicatorPoint> pts = historyCache.get(key);
+                yield pts == null || pts.isEmpty() || !liveFlag.getOrDefault(key, false)
+                        ? null
+                        : pts.get(pts.size() - 1).date();
+            }
+        };
+    }
+
+    private String olderAsOfDate(String keyA, String keyB) {
+        String a = asOfDate(keyA);
+        String b = asOfDate(keyB);
+        if (a == null || b == null) {
+            return null;
+        }
+        return a.compareTo(b) <= 0 ? a : b;
     }
 
     private double prevDelta(String key, double fallback) {

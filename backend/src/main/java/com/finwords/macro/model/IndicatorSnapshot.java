@@ -16,5 +16,6 @@ public record IndicatorSnapshot(
         String description,
         String updatedAt,
         boolean demo,
-        IndicatorHelp help
+        IndicatorHelp help,
+        String asOfDate // 마지막 관측일 (yyyy-MM-dd), 샘플 데이터면 null
 ) {}
