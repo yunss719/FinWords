@@ -1,20 +1,35 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Moon, RefreshCw, Sun } from 'lucide-react'
 import { fetchHistory, fetchOverview, refreshOverview } from '@/api/macroApi'
-import { GlobalIndicesCard } from '@/components/dashboard/GlobalIndicesCard'
-import { IndicatorCard } from '@/components/dashboard/IndicatorCard'
 import { IndicatorHelpModal } from '@/components/dashboard/IndicatorHelpModal'
-import { MacroSimulatorSection } from '@/components/dashboard/MacroSimulatorSection'
-import { RegimeBanner } from '@/components/dashboard/RegimeBanner'
-import { RiskSignalsCard } from '@/components/dashboard/RiskSignalsCard'
-import { TrendChartCard } from '@/components/dashboard/TrendChartCard'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/separator'
+import { summarizeAsOf } from '@/lib/asOf'
+import { ZERO_STEPS } from '@/lib/simulatorSteps'
+import { ROUTE_HREF, useRoute } from '@/lib/useRoute'
+import type { Route } from '@/lib/useRoute'
+import { cn } from '@/lib/utils'
+import { RegimePage } from '@/pages/RegimePage'
+import { SimulatorPage } from '@/pages/SimulatorPage'
 import type { HistoryResponse, IndicatorHelp, MarketOverviewResponse } from '@/types/macro'
 
+const PAGES: Record<Route, { label: string; description: string }> = {
+  regime: {
+    label: '현재 국면',
+    description: '최신 지표로 지금의 경제 국면과 섹터·테마 흐름을 확인합니다',
+  },
+  simulator: {
+    label: '시뮬레이터',
+    description: '주요 변수를 실전 단위로 움직여 파급 효과를 가정합니다',
+  },
+}
+
 export function App() {
+  const route = useRoute()
+  // 페이지를 오가도 가정이 유지되도록 App에서 보관합니다.
+  const [steps, setSteps] = useState(ZERO_STEPS)
   const [overview, setOverview] = useState<MarketOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -31,6 +46,10 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
   }, [dark])
+
+  useEffect(() => {
+    document.title = `${PAGES[route].label} — 거시 지표 인과 콘솔`
+  }, [route])
 
   const loadOverview = useCallback(async () => {
     try {
@@ -104,9 +123,29 @@ export function App() {
               )}
             </div>
             <p className="text-muted-foreground text-xs">
-              원인 막대를 조절해 연쇄 거시 반응과 GICS·핵심 테마 파급 추이를 한눈에 확인합니다
+              {PAGES[route].description}
             </p>
           </div>
+          <nav
+            aria-label="페이지"
+            className="bg-secondary order-last flex w-full items-center gap-0.5 rounded-lg border p-0.5 md:order-none md:ml-auto md:w-auto"
+          >
+            {(Object.keys(PAGES) as Route[]).map((r) => (
+              <a
+                key={r}
+                href={ROUTE_HREF[r]}
+                aria-current={route === r ? 'page' : undefined}
+                className={cn(
+                  'focus-visible:ring-ring flex-1 rounded-md px-4 py-1.5 text-center text-[13px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2',
+                  route === r
+                    ? 'bg-slate-900 text-white dark:bg-blue-600'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {PAGES[r].label}
+              </a>
+            ))}
+          </nav>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
               <RefreshCw data-icon="inline-start" className={refreshing ? 'animate-spin' : ''} />
@@ -144,71 +183,35 @@ export function App() {
           </div>
         ) : (
           <>
-            {/* Hero: H × I Coupled Macro Console */}
-            {overview.simulator && (
-              <MacroSimulatorSection
-                simulator={overview.simulator}
+            {route === 'regime' ? (
+              <RegimePage
+                overview={overview}
+                history={history}
+                historyLoading={historyLoading}
+                range={range}
+                onRangeChange={setRange}
+                selectedKey={selectedKey}
+                onSelectKey={setSelectedKey}
                 onOpenHelp={setActiveHelp}
-                onSelectChartKey={(k) => setSelectedKey(k)}
               />
+            ) : overview.simulator ? (
+              <SimulatorPage
+                simulator={overview.simulator}
+                asOf={summarizeAsOf(overview)}
+                steps={steps}
+                onStepsChange={setSteps}
+                onOpenHelp={setActiveHelp}
+              />
+            ) : (
+              <Alert>
+                <AlertTitle>시뮬레이터 데이터가 없습니다</AlertTitle>
+                <AlertDescription>새로고침으로 지표를 다시 받아 주세요.</AlertDescription>
+              </Alert>
             )}
 
-            {/* Core KPI Cards */}
-            <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {overview.coreIndicators.map((item) => (
-                <IndicatorCard
-                  key={item.key}
-                  item={item}
-                  selected={selectedKey === item.key}
-                  onSelect={(k) => setSelectedKey(k)}
-                  onOpenHelp={setActiveHelp}
-                />
-              ))}
-            </section>
-
-            <RegimeBanner regime={overview.regime} />
-
-            {/* Main Trend Chart + Risk Signals */}
-            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <TrendChartCard
-                  history={history}
-                  loading={historyLoading}
-                  range={range}
-                  onRangeChange={setRange}
-                />
-              </div>
-              <div className="lg:col-span-5">
-                <RiskSignalsCard
-                  items={overview.riskSignals}
-                  selectedKey={selectedKey}
-                  onSelect={(k) => setSelectedKey(k)}
-                  onOpenHelp={setActiveHelp}
-                />
-              </div>
-            </section>
-
-            {/* Global Indices & FX/Commodities */}
-            <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <GlobalIndicesCard
-                title="주요 글로벌 지수"
-                description="미국 · 한국 · 반도체 대표 지수 추세"
-                items={overview.globalIndices}
-                onSelect={(k) => setSelectedKey(k)}
-                onOpenHelp={setActiveHelp}
-              />
-              <GlobalIndicesCard
-                title="환율 · 원자재 · 시장 폭"
-                description="자금 흐름(Risk-On / Off) 및 관세 민감 프록시"
-                items={overview.macroFxCommodities}
-                onSelect={(k) => setSelectedKey(k)}
-                onOpenHelp={setActiveHelp}
-              />
-            </section>
-
-            <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+            <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
               <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · CNN Fear &amp; Greed</span>
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 마지막 갱신 (KST):{' '}
                 {new Date(overview.generatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}
               </span>

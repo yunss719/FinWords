@@ -52,6 +52,10 @@ export function TrendChartCard({ history, loading, range, onRangeChange }: Trend
       <CardContent>
         {loading || !history ? (
           <Skeleton className="h-64 w-full" />
+        ) : history.points.length === 0 ? (
+          <p className="text-muted-foreground flex h-64 items-center justify-center text-sm">
+            이 지표는 시계열을 제공하지 않습니다.
+          </p>
         ) : (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">

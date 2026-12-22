@@ -31,6 +31,8 @@ export interface IndicatorSnapshot {
   updatedAt: string
   demo: boolean
   help?: IndicatorHelp
+  /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
+  asOfDate?: string | null
 }
 
 export interface RegimeAssessment {
@@ -52,6 +54,8 @@ export interface SimulatorFactor {
   lowLabel: string
   highLabel: string
   help: IndicatorHelp
+  /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
+  asOfDate?: string | null
 }
 
 export interface CoupledReaction {
@@ -66,6 +70,8 @@ export interface CoupledReaction {
   higherIsRisk: boolean
   weights: Record<string, number>
   help: IndicatorHelp
+  /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
+  asOfDate?: string | null
 }
 
 export interface ThemeImpactItem {
@@ -80,6 +86,8 @@ export interface ThemeImpactItem {
   weights: Record<string, number>
   help: IndicatorHelp
   demo: boolean
+  /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
+  asOfDate?: string | null
 }
 
 export interface SimulatorPreset {

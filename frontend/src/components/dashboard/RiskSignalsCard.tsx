@@ -1,6 +1,8 @@
 import { HelpCircle } from 'lucide-react'
+import { AsOfDate, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { cadenceOf } from '@/lib/asOf'
 import { cn } from '@/lib/utils'
 import type { IndicatorHelp, IndicatorSnapshot, SignalLevel } from '@/types/macro'
 
@@ -58,12 +60,16 @@ export function RiskSignalsCard({ items, selectedKey, onSelect, onOpenHelp }: Ri
                   </button>
                 )}
               </div>
-              <span className="text-muted-foreground truncate text-[11px]">{item.description}</span>
+              <span className="text-muted-foreground truncate text-xs">{item.description}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <div className="text-right">
-                <div className="text-sm font-semibold tabular-nums">{item.formattedValue}</div>
-                <div className="text-muted-foreground text-[10px] tabular-nums">{item.changeLabel}</div>
+                <div className="text-sm font-bold tabular-nums">{item.formattedValue}</div>
+                <div className="flex items-center justify-end gap-1 text-[11px]">
+                  <ChangeValue changeLabel={item.changeLabel} indicatorKey={item.key} />
+                  {item.asOfDate !== undefined && <Dot />}
+                  <AsOfDate date={item.asOfDate} cadence={cadenceOf(item.changeLabel)} />
+                </div>
               </div>
               <Badge variant={badgeVariant(item.signal)}>{item.signalText}</Badge>
             </div>

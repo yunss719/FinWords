@@ -1,4 +1,5 @@
 import { HelpCircle } from 'lucide-react'
+import { AsOfDate, ChangeValue } from '@/components/dashboard/IndicatorMeta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import type { IndicatorHelp, IndicatorSnapshot, SignalLevel } from '@/types/macro'
@@ -44,7 +45,7 @@ export function GlobalIndicesCard({
               <tr className="text-muted-foreground border-b text-left text-xs">
                 <th className="py-2 pr-3 font-medium">지표</th>
                 <th className="py-2 px-3 text-right font-medium">현재값</th>
-                <th className="py-2 px-3 text-right font-medium">변화 (1D)</th>
+                <th className="py-2 px-3 text-right font-medium">1일 변화</th>
                 <th className="py-2 pl-3 text-right font-medium">상태</th>
               </tr>
             </thead>
@@ -74,13 +75,14 @@ export function GlobalIndicesCard({
                         </button>
                       )}
                     </div>
-                    <div className="text-muted-foreground text-[11px]">{item.description}</div>
+                    <div className="text-muted-foreground text-xs">{item.description}</div>
                   </td>
-                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                  <td className="py-2.5 px-3 text-right font-bold tabular-nums">
                     {item.formattedValue}
                   </td>
-                  <td className="text-muted-foreground py-2.5 px-3 text-right text-xs tabular-nums">
-                    {item.changeLabel}
+                  <td className="py-2.5 px-3 text-right text-xs whitespace-nowrap">
+                    <ChangeValue changeLabel={item.changeLabel} indicatorKey={item.key} />
+                    <AsOfDate date={item.asOfDate} className="block text-[11px]" />
                   </td>
                   <td className="py-2.5 pl-3 text-right">
                     <Badge variant={badgeVariant(item.signal)}>{item.signalText}</Badge>

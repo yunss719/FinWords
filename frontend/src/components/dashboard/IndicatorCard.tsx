@@ -1,6 +1,8 @@
 import { HelpCircle } from 'lucide-react'
+import { AsOfDate, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { cadenceOf } from '@/lib/asOf'
 import { cn } from '@/lib/utils'
 import type { IndicatorHelp, IndicatorSnapshot, SignalLevel } from '@/types/macro'
 
@@ -71,8 +73,14 @@ export function IndicatorCard({ item, selected, onSelect, onOpenHelp }: Indicato
       </CardHeader>
       <CardContent className="flex flex-col gap-2 px-4">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground font-mono tabular-nums">{item.changeLabel}</span>
-          <span className="text-muted-foreground text-[11px]">
+          <span className="inline-flex items-center gap-1">
+            <ChangeValue changeLabel={item.changeLabel} indicatorKey={item.key} />
+            {item.asOfDate && <Dot />}
+            {item.asOfDate && (
+              <AsOfDate date={item.asOfDate} cadence={cadenceOf(item.changeLabel)} />
+            )}
+          </span>
+          <span className="text-muted-foreground">
             {item.source}
             {item.demo ? ' · 샘플' : ''}
           </span>
@@ -84,9 +92,9 @@ export function IndicatorCard({ item, selected, onSelect, onOpenHelp }: Indicato
               style={{ width: `${Math.max(4, Math.min(100, item.percentile1Y))}%` }}
             />
           </div>
-          <div className="text-muted-foreground flex justify-between text-[10px]">
+          <div className="text-muted-foreground flex justify-between text-[11px]">
             <span>1년 범위 내 위치</span>
-            <span className="font-mono tabular-nums">{item.percentile1Y}백분위</span>
+            <span className="tabular-nums">{item.percentile1Y}백분위</span>
           </div>
         </div>
       </CardContent>
