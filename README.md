@@ -12,12 +12,22 @@
 |---|---|---|
 | **FRED** | `DGS10`, `DGS2`, `DFII10`, `T10Y2Y` | 할인율 · 금리 기대 · 실질금리 · 장단기 금리차 |
 | **FRED** | `BAMLH0A0HYM2`, `NFCI` | 하이일드 신용스프레드 · 금융여건(유동성) |
-| **FRED** | `ICSA`, `CPIAUCSL`, `PCEPILFE` | 주간 신규 실업수당 · CPI · 근원 PCE |
+| **FRED** | `ICSA`, `UNRATE`, `PAYEMS` | 주간 신규 실업수당 · 실업률 · 비농업 고용 3개월 평균 증감 |
+| **FRED** | `CPIAUCSL`, `PCEPILFE` | CPI · 근원 PCE (전년비) |
 | **FRED** | `EPUTRADE` | 무역·관세 정책 불확실성 |
 | **Yahoo Finance** | `^GSPC`, `^IXIC`, `^KS11`, `^SOX` | 미국·한국·반도체 대표 지수 추세 |
 | **Yahoo Finance** | `^VIX`, `DX-Y.NYB`, `KRW=X`, `JPY=X`, `CNY=X` | 변동성 · 달러 강세 · 환율 압력 |
-| **Yahoo Finance** | `CL=F`, `HG=F`, `GC=F`, `RSP`/`SPY` | WTI 유가 · 구리/금 비율 · 시장 폭(Breadth) |
+| **Yahoo Finance** | `BZ=F`, `CL=F`, `HG=F`/`GC=F`, `RSP`/`SPY` | 브렌트유 · WTI 유가 · 구리/금 비율 · 시장 폭(Breadth) |
+| **OECD** | 경기선행지수 G20 · 중국 (키 불필요) | 세계 성장 방향 (월간 추세) |
 | **CNN** | Fear & Greed JSON | 종합 투자 심리 지수 (0~100) |
+
+**핵심 7개**는 실질금리 · 달러인덱스 · 하이일드 스프레드 · 브렌트유 · 근원 PCE · 미국 고용 · OECD 경기선행지수이고, 나머지는 보조 지표로 표시합니다.
+
+### 읽는 법과 계산 기준
+- **색**은 국면 판정과 같은 절대 위험 기준(`MacroThresholds`), **점**은 최근 1년 중 위치입니다.
+- **지수·환율 테이블**의 `역할`은 지표의 고정 성격이고, `상태`는 임계값(USD/KRW 1,400 · USD/CNY 7.25 · WTI 85달러) 또는 1일 변화 방향(상승·하락·보합)입니다.
+- **무역 불확실성 경계선**은 최근 10년 분포의 상위 10%로 매번 다시 계산합니다.
+- **테마 영향**에서 주간·월간 자료는 발표 주기(7일·30일)가 지날 때마다 비중이 절반으로 줄고(`StalenessDecay`), 실제 1D와의 일치 여부는 일간 원인만으로 판정합니다.
 
 ## M8 구동 방법
 
@@ -56,7 +66,7 @@ npm run dev
 
 ## API 엔드포인트
 
-- `GET /api/macro/overview` — 현재 국면 판정, 핵심 카드, 리스크 경보등, 글로벌 지수 요약
+- `GET /api/macro/overview` — 현재 국면 판정, 핵심 지표 7개, 보조 지표, 글로벌 지수 요약
 - `GET /api/macro/history?key=DGS10&range=1Y` — 개별 지표 시계열 (`1M`, `3M`, `6M`, `1Y`)
 - `POST /api/macro/refresh` — 외부 API 즉시 재수집
 
