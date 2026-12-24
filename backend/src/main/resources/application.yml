@@ -21,5 +21,7 @@ macro:
     base-url: https://query1.finance.yahoo.com
   cnn:
     fear-greed-url: https://production.dataviz.cnn.io/index/fearandgreed/graphdata
-  refresh-cron: ${MACRO_REFRESH_CRON:0 */30 * * * *}
+  oecd:
+    base-url: https://sdmx.oecd.org/public/rest
+  refresh-cron: ${MACRO_REFRESH_CRON:0 30 6,7,9,16,22 * * MON-SAT}
   cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

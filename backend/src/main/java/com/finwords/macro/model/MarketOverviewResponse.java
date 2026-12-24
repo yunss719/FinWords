@@ -7,7 +7,7 @@ public record MarketOverviewResponse(
         String dataSource, // LIVE, PARTIAL, DEMO
         RegimeAssessment regime,
         List<IndicatorSnapshot> coreIndicators,
-        List<IndicatorSnapshot> riskSignals,
+        List<IndicatorSnapshot> auxiliaryIndicators,
         List<IndicatorSnapshot> globalIndices,
         List<IndicatorSnapshot> macroFxCommodities,
         SimulatorPayload simulator

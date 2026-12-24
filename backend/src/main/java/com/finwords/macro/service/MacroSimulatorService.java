@@ -2,6 +2,7 @@ package com.finwords.macro.service;
 
 import com.finwords.macro.model.CoupledReaction;
 import com.finwords.macro.model.IndicatorHelp;
+import com.finwords.macro.model.ShockComponent;
 import com.finwords.macro.model.SimulatorFactor;
 import com.finwords.macro.model.SimulatorPayload;
 import com.finwords.macro.model.SimulatorPreset;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 import org.springframework.stereotype.Service;
 
 /**
@@ -20,29 +22,57 @@ import org.springframework.stereotype.Service;
 @Service
 public class MacroSimulatorService {
 
-    public record EtfMetric(double price, double change1DPct, double ma20GapPct, boolean demo, String asOfDate) {}
+    public record FetchMeta(String asOfDate, boolean cached, String fetchedAt) {}
 
-    public record LiveMacroInputs(
-            // Drivers (원인 5축)
-            double dgs2, String dgs2Chg, int dgs2Shock,
-            double wti, String wtiChg, int wtiShock,
-            double eputrade, String epuChg, int tariffShock,
-            double icsaK, String icsaChg, int laborShock,
-            double vix, String vixChg, int fearShock,
-            // Reactions (연쇄 반응 6축)
-            double nfci, String nfciChg, int liquidityLevel,
-            double dfii10, String dfii10Chg, int realYieldLevel,
-            double t10yie, String t10yieChg, int inflationLevel,
-            double dxy, String dxyChg, int usdFxLevel,
-            double hySpread, String hyChg, int creditRiskLevel,
-            double copperGold, String cgChg, int riskAppetiteLevel
+    public record EtfMetric(
+            double price,
+            double change1DPct,
+            double ma20GapPct,
+            boolean demo,
+            String asOfDate,
+            boolean cached,
+            String fetchedAt
     ) {}
 
-    public SimulatorPayload buildPayload(
+    /** 연쇄 반응 한 축의 현재 상태: 위치(1년 백분위), 방향(직전 변화), 절대 위험 기준 */
+    record ReactionState(int percentile1Y, SeriesMath.Direction direction, MacroThresholds.Signal signal) {
+
+        /** 직전 변화 방향 배지. 고점·저점 위치는 아래 1년 막대가 보여 주므로 방향만 간결히 적습니다. */
+        String statusText() {
+            return switch (direction) {
+                case UP -> "상승";
+                case DOWN -> "하락";
+                case FLAT -> "보합";
+            };
+        }
+    }
+
+    record LiveMacroInputs(
+            // Drivers (원인 5축)
+            double dgs2, String dgs2Chg, List<ShockComponent> dgs2Shock,
+            double wti, String wtiChg, List<ShockComponent> wtiShock,
+            double eputrade, String epuChg, List<ShockComponent> tariffShock,
+            double icsaK, String icsaChg, List<ShockComponent> laborShock,
+            double vix, String vixChg, List<ShockComponent> fearShock,
+            // Reactions (연쇄 반응 6축)
+            double nfci, String nfciChg, ReactionState liquidity,
+            double dfii10, String dfii10Chg, ReactionState realYield,
+            double t10yie, String t10yieChg, ReactionState inflation,
+            double dxy, String dxyChg, ReactionState usdFx,
+            double hySpread, String hyChg, ReactionState creditRisk,
+            double copperGold, String cgChg, ReactionState riskAppetite
+    ) {}
+
+    SimulatorPayload buildPayload(
             LiveMacroInputs in,
             Function<String, EtfMetric> etfLookup,
-            Function<String, String> asOfLookup
+            Function<String, FetchMeta> metaLookup
     ) {
+        FetchMeta mDgs2 = metaLookup.apply("DGS2");
+        FetchMeta mWti = metaLookup.apply("CL=F");
+        FetchMeta mEpu = metaLookup.apply("EPUTRADE");
+        FetchMeta mIcsa = metaLookup.apply("ICSA");
+        FetchMeta mVix = metaLookup.apply("^VIX");
         List<SimulatorFactor> drivers = List.of(
                 new SimulatorFactor(
                         "POLICY_RATE",
@@ -50,11 +80,14 @@ public class MacroSimulatorService {
                         "DGS2",
                         String.format(Locale.US, "%.2f%%", in.dgs2()),
                         in.dgs2Chg(),
+                        totalScore(in.dgs2Shock(), ShockComponent::rawScore),
+                        totalScore(in.dgs2Shock(), ShockComponent::effectiveScore),
+                        dailyScore(in.dgs2Shock()),
                         in.dgs2Shock(),
                         "금리 인하 기대",
                         "금리 인상·긴축",
                         helpFor("DGS2"),
-                        asOfLookup.apply("DGS2")
+                        mDgs2.asOfDate(), mDgs2.cached(), mDgs2.fetchedAt()
                 ),
                 new SimulatorFactor(
                         "OIL_SUPPLY",
@@ -62,11 +95,14 @@ public class MacroSimulatorService {
                         "CL=F",
                         String.format(Locale.US, "$%.1f", in.wti()),
                         in.wtiChg(),
+                        totalScore(in.wtiShock(), ShockComponent::rawScore),
+                        totalScore(in.wtiShock(), ShockComponent::effectiveScore),
+                        dailyScore(in.wtiShock()),
                         in.wtiShock(),
                         "유가 급락",
                         "유가 급등",
                         helpFor("CL=F"),
-                        asOfLookup.apply("CL=F")
+                        mWti.asOfDate(), mWti.cached(), mWti.fetchedAt()
                 ),
                 new SimulatorFactor(
                         "TRADE_TARIFF",
@@ -74,11 +110,14 @@ public class MacroSimulatorService {
                         "EPUTRADE",
                         String.format(Locale.US, "%.0f", in.eputrade()),
                         in.epuChg(),
+                        totalScore(in.tariffShock(), ShockComponent::rawScore),
+                        totalScore(in.tariffShock(), ShockComponent::effectiveScore),
+                        dailyScore(in.tariffShock()),
                         in.tariffShock(),
                         "무역 완화",
                         "관세 격화",
                         helpFor("EPUTRADE"),
-                        asOfLookup.apply("EPUTRADE")
+                        mEpu.asOfDate(), mEpu.cached(), mEpu.fetchedAt()
                 ),
                 new SimulatorFactor(
                         "LABOR_STRESS",
@@ -86,11 +125,14 @@ public class MacroSimulatorService {
                         "ICSA",
                         String.format(Locale.US, "%.0fK", in.icsaK()),
                         in.icsaChg(),
+                        totalScore(in.laborShock(), ShockComponent::rawScore),
+                        totalScore(in.laborShock(), ShockComponent::effectiveScore),
+                        dailyScore(in.laborShock()),
                         in.laborShock(),
                         "고용 견조",
                         "실업 증가(둔화)",
                         helpFor("ICSA"),
-                        asOfLookup.apply("ICSA")
+                        mIcsa.asOfDate(), mIcsa.cached(), mIcsa.fetchedAt()
                 ),
                 new SimulatorFactor(
                         "MARKET_FEAR",
@@ -98,11 +140,14 @@ public class MacroSimulatorService {
                         "^VIX",
                         String.format(Locale.US, "%.1f", in.vix()),
                         in.vixChg(),
+                        totalScore(in.fearShock(), ShockComponent::rawScore),
+                        totalScore(in.fearShock(), ShockComponent::effectiveScore),
+                        dailyScore(in.fearShock()),
                         in.fearShock(),
                         "심리 안정",
                         "공포 확대",
                         helpFor("^VIX"),
-                        asOfLookup.apply("^VIX")
+                        mVix.asOfDate(), mVix.cached(), mVix.fetchedAt()
                 )
         );
 
@@ -112,6 +157,12 @@ public class MacroSimulatorService {
         // - 관세 격화(TRADE_TARIFF ↑) -> 수입물가 상승(물가 ↑), 달러 강세(↑), 교역 위축(위험선호 ↓)
         // - 고용 둔화(LABOR_STRESS ↑) -> 수요 위축으로 물가 하락(↓), 금리인하 기대로 실질금리 하락(↓), 부도 우려로 신용리스크(↑)
         // - 시장 공포(MARKET_FEAR ↑) -> 안전자산 쏠림으로 달러(↑), 신용리스크(↑), 유동성 축소(↓), 위험선호(↓)
+        FetchMeta mNfci = metaLookup.apply("NFCI");
+        FetchMeta mDfii = metaLookup.apply("DFII10");
+        FetchMeta mT10yie = metaLookup.apply("T10YIE");
+        FetchMeta mDxy = metaLookup.apply("DX-Y.NYB");
+        FetchMeta mHy = metaLookup.apply("BAMLH0A0HYM2");
+        FetchMeta mCg = metaLookup.apply("COPPER_GOLD");
         List<CoupledReaction> reactions = List.of(
                 new CoupledReaction(
                         "LIQUIDITY",
@@ -119,7 +170,12 @@ public class MacroSimulatorService {
                         "NFCI",
                         String.format(Locale.US, "%+.2f", in.nfci()),
                         in.nfciChg(),
-                        in.liquidityLevel(),
+                        in.liquidity().percentile1Y(),
+                        in.liquidity().signal().level(),
+                        in.liquidity().signal().text(),
+                        in.liquidity().signal().rule(),
+                        in.liquidity().direction().name(),
+                        in.liquidity().statusText(),
                         "긴축 (돈줄 마름)",
                         "완화 (자금 풍부)",
                         false,
@@ -130,7 +186,7 @@ public class MacroSimulatorService {
                                 "TRADE_TARIFF", -0.15
                         ),
                         helpFor("NFCI"),
-                        asOfLookup.apply("NFCI")
+                        mNfci.asOfDate(), mNfci.cached(), mNfci.fetchedAt()
                 ),
                 new CoupledReaction(
                         "REAL_YIELD",
@@ -138,7 +194,12 @@ public class MacroSimulatorService {
                         "DFII10",
                         String.format(Locale.US, "%.2f%%", in.dfii10()),
                         in.dfii10Chg(),
-                        in.realYieldLevel(),
+                        in.realYield().percentile1Y(),
+                        in.realYield().signal().level(),
+                        in.realYield().signal().text(),
+                        in.realYield().signal().rule(),
+                        in.realYield().direction().name(),
+                        in.realYield().statusText(),
                         "할인율 하락",
                         "할인율 상승",
                         true,
@@ -149,7 +210,7 @@ public class MacroSimulatorService {
                                 "OIL_SUPPLY", 0.10
                         ),
                         helpFor("DFII10"),
-                        asOfLookup.apply("DFII10")
+                        mDfii.asOfDate(), mDfii.cached(), mDfii.fetchedAt()
                 ),
                 new CoupledReaction(
                         "INFLATION",
@@ -157,7 +218,12 @@ public class MacroSimulatorService {
                         "T10YIE",
                         String.format(Locale.US, "%.2f%%", in.t10yie()),
                         in.t10yieChg(),
-                        in.inflationLevel(),
+                        in.inflation().percentile1Y(),
+                        in.inflation().signal().level(),
+                        in.inflation().signal().text(),
+                        in.inflation().signal().rule(),
+                        in.inflation().direction().name(),
+                        in.inflation().statusText(),
                         "물가 안정·둔화",
                         "인플레 압력",
                         true,
@@ -168,7 +234,7 @@ public class MacroSimulatorService {
                                 "LABOR_STRESS", -0.45
                         ),
                         helpFor("T10YIE"),
-                        asOfLookup.apply("T10YIE")
+                        mT10yie.asOfDate(), mT10yie.cached(), mT10yie.fetchedAt()
                 ),
                 new CoupledReaction(
                         "USD_FX",
@@ -176,7 +242,12 @@ public class MacroSimulatorService {
                         "DX-Y.NYB",
                         String.format(Locale.US, "%.1f", in.dxy()),
                         in.dxyChg(),
-                        in.usdFxLevel(),
+                        in.usdFx().percentile1Y(),
+                        in.usdFx().signal().level(),
+                        in.usdFx().signal().text(),
+                        in.usdFx().signal().rule(),
+                        in.usdFx().direction().name(),
+                        in.usdFx().statusText(),
                         "약달러 (신흥국 우호)",
                         "강달러 (환율 부담)",
                         true,
@@ -187,7 +258,7 @@ public class MacroSimulatorService {
                                 "LABOR_STRESS", -0.25
                         ),
                         helpFor("DX-Y.NYB"),
-                        asOfLookup.apply("DX-Y.NYB")
+                        mDxy.asOfDate(), mDxy.cached(), mDxy.fetchedAt()
                 ),
                 new CoupledReaction(
                         "CREDIT_RISK",
@@ -195,7 +266,12 @@ public class MacroSimulatorService {
                         "BAMLH0A0HYM2",
                         String.format(Locale.US, "%.2f%%", in.hySpread()),
                         in.hyChg(),
-                        in.creditRiskLevel(),
+                        in.creditRisk().percentile1Y(),
+                        in.creditRisk().signal().level(),
+                        in.creditRisk().signal().text(),
+                        in.creditRisk().signal().rule(),
+                        in.creditRisk().direction().name(),
+                        in.creditRisk().statusText(),
                         "신용 안정",
                         "부도·경색 경계",
                         true,
@@ -207,7 +283,7 @@ public class MacroSimulatorService {
                                 "TRADE_TARIFF", 0.20
                         ),
                         helpFor("BAMLH0A0HYM2"),
-                        asOfLookup.apply("BAMLH0A0HYM2")
+                        mHy.asOfDate(), mHy.cached(), mHy.fetchedAt()
                 ),
                 new CoupledReaction(
                         "RISK_APPETITE",
@@ -215,7 +291,12 @@ public class MacroSimulatorService {
                         "COPPER_GOLD",
                         String.format(Locale.US, "%.2f", in.copperGold()),
                         in.cgChg(),
-                        in.riskAppetiteLevel(),
+                        in.riskAppetite().percentile1Y(),
+                        in.riskAppetite().signal().level(),
+                        in.riskAppetite().signal().text(),
+                        in.riskAppetite().signal().rule(),
+                        in.riskAppetite().direction().name(),
+                        in.riskAppetite().statusText(),
                         "안전자산 선호",
                         "위험자산 선호",
                         false,
@@ -227,7 +308,7 @@ public class MacroSimulatorService {
                                 "POLICY_RATE", -0.20
                         ),
                         helpFor("COPPER_GOLD"),
-                        asOfLookup.apply("COPPER_GOLD")
+                        mCg.asOfDate(), mCg.cached(), mCg.fetchedAt()
                 )
         );
 
@@ -442,7 +523,7 @@ public class MacroSimulatorService {
             case "BAMLH0A0HYM2" -> new IndicatorHelp(
                     "하이일드 신용스프레드 (HY OAS)",
                     "안전한 미국 국채와 신용등급이 낮은 회사채(투기등급) 사이의 금리 격차입니다.",
-                    "기업 부도 위험이 커지고 자금 조달이 막히고 있다는 뜻입니다(4.5% 이상이면 진짜 신용 경계).",
+                    "기업 부도 위험이 커지고 자금 조달이 막히고 있다는 뜻입니다(3.8% 이상 주의, 4.5% 이상 위험).",
                     "기업 자금 사정이 원활하고 시스템 위기 가능성이 낮다는 뜻입니다(주가가 빠져도 단순 조정일 가능성).",
                     List.of("고용 둔화 ↑ · 시장 공포(VIX) ↑ · 고금리 지속 → 스프레드 확대"),
                     "급등 시 금융·중소형주·바이오·리츠 등 부채/자금조달 민감 테마가 크게 흔들립니다."
@@ -466,7 +547,7 @@ public class MacroSimulatorService {
             case "^VIX" -> new IndicatorHelp(
                     "VIX 변동성 지수 (공포지수)",
                     "S&P 500 옵션 가격을 바탕으로 향후 30일간 미국 증시가 얼마나 크게 출렁일지 시장이 예상하는 수치입니다.",
-                    "20 이상이면 경계, 25~30 이상이면 단기 공포·투매 국면으로 봅니다.",
+                    "18 이상이면 주의, 25 이상이면 위험(단기 공포·투매) 구간으로 봅니다.",
                     "12~16 구간은 시장이 매우 평온하고 위험선호 심리가 안정적이라는 뜻입니다.",
                     List.of("지정학 위기 · 돌발 악재 → VIX 급등 → 안전자산(달러·금·국채) 선호 · 신용리스크 확대"),
                     "급등 시 고베타 성장주·반도체·항공에 부담, 방산·필수소비재·금에 우호적입니다."
@@ -502,6 +583,38 @@ public class MacroSimulatorService {
                     "기업 원가 부담과 인플레이션 압력이 줄어들어 소비와 증시 전반에 우호적입니다.",
                     List.of("유가 급등 ↑ → 물가 압력(CPI) ↑ · 소비 위축(위험선호 ↓)"),
                     "에너지·방산·원자력에는 수혜, 항공·여행·경기소비재에는 직접적인 부담입니다."
+            );
+            case "BZ=F" -> new IndicatorHelp(
+                    "브렌트유 (BZ=F)",
+                    "북해산 원유 선물 가격으로, 전 세계 원유 거래의 기준이 되는 대표 유가입니다. 호르무즈 해협 같은 해상 길목(초크포인트)이 막히면 공급 차질과 우회 운송비가 이 가격에 먼저 반영됩니다.",
+                    "세계 에너지·운송 비용이 올라 물가를 자극하고, 한국 같은 원유 수입국의 무역수지에 부담이 됩니다.",
+                    "기업 원가와 물가 압력이 줄지만, 급락이라면 세계 수요 둔화 신호일 수 있습니다.",
+                    List.of("공급 차질·지정학 불안 ↑ → 브렌트유 ↑ → 물가 압력 ↑", "세계 경기 둔화 → 원유 수요 ↓ → 브렌트유 ↓"),
+                    "에너지·방산에는 수혜, 항공·여행·경기소비재에는 직접적인 부담입니다."
+            );
+            case "PCEPILFE" -> new IndicatorHelp(
+                    "근원 PCE 물가 (전년 대비)",
+                    "미국 가계가 쓴 돈의 가격 변화에서 변동이 큰 식품·에너지를 뺀 물가입니다. 연준이 정책을 정할 때 가장 중시하며, 물가 목표는 2%입니다.",
+                    "3% 이상이면 목표와 거리가 멀어 연준이 금리를 내리기 어렵습니다.",
+                    "2%대 초반까지 내려오면 연준이 금리를 내릴 여지가 커집니다.",
+                    List.of("임금·서비스 물가 ↑ · 관세 ↑ → 근원 PCE ↑", "근원 PCE ↑ → 금리 인하 지연 → 실질금리 ↑"),
+                    "높게 유지되면 성장주·리츠·장기국채에 부담, 둔화하면 증시 전반에 우호적입니다."
+            );
+            case "UNRATE" -> new IndicatorHelp(
+                    "미국 고용 (실업률 · 비농업 고용)",
+                    "실업률(UNRATE)과 비농업 고용자 수(PAYEMS)의 3개월 평균 증감을 함께 봅니다. 월별 고용 수치는 출렁임과 수정이 커서 3개월 평균으로 읽습니다.",
+                    "실업률이 최근 1년 최저치보다 0.5%p 이상 오르면 과거 침체 초입과 비슷한 흐름입니다.",
+                    "실업률이 낮아도 고용 증가가 함께 줄면 일자리와 구직자가 같이 줄어든 결과일 수 있습니다.",
+                    List.of("고용 둔화 → 소비 ↓ · 물가 ↓ → 금리 인하 기대 ↑", "신규 실업수당(주간) ↑ → 실업률(월간) ↑"),
+                    "고용이 견조하면 경기소비재·산업재에 우호, 꺾이면 장기국채·필수소비재가 상대적으로 유리합니다."
+            );
+            case "OECD_CLI_G20" -> new IndicatorHelp(
+                    "OECD 경기선행지수 (G20 · 중국)",
+                    "주문·재고·심리·금융 지표를 묶어 6~9개월 뒤 경기 방향을 미리 보여 주는 월간 지수입니다. 100이 장기 추세이며, 지난 값이 매달 수정되므로 수치보다 방향을 봅니다.",
+                    "100 위에서 오르면 확장, 100 위에서 내리면 둔화 국면으로 읽습니다.",
+                    "100 아래에서 내리면 위축, 100 아래에서 오르면 회복 국면으로 읽습니다.",
+                    List.of("세계 제조업·교역 ↑ → 선행지수 ↑", "중국 선행지수 ↓ → 원자재 수요·아시아 수출 ↓"),
+                    "상승 국면에서는 산업재·소재·반도체와 한국 수출주에 우호적이고, 하락 국면에서는 방어 섹터가 유리합니다."
             );
             case "COPPER_GOLD" -> new IndicatorHelp(
                     "구리 / 금 비율 (Copper / Gold Ratio)",
@@ -554,6 +667,17 @@ public class MacroSimulatorService {
         };
     }
 
+    private static int totalScore(List<ShockComponent> components, ToDoubleFunction<ShockComponent> score) {
+        double sum = components.stream().mapToDouble(score).sum();
+        return (int) Math.round(Math.max(-100, Math.min(100, sum)));
+    }
+
+    private static int dailyScore(List<ShockComponent> components) {
+        return totalScore(components.stream()
+                .filter(c -> StalenessDecay.Cadence.DAILY.label.equals(c.cadence()))
+                .toList(), ShockComponent::rawScore);
+    }
+
     private ThemeImpactItem theme(
             String id,
             String group,
@@ -571,7 +695,7 @@ public class MacroSimulatorService {
         return new ThemeImpactItem(
                 id, group, name, ticker, priceFmt,
                 m.change1DPct(), chgLabel, m.ma20GapPct(),
-                weights, help, m.demo(), m.asOfDate()
+                weights, help, m.demo(), m.asOfDate(), m.cached(), m.fetchedAt()
         );
     }
 
