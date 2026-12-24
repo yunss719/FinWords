@@ -49,10 +49,10 @@ function buildHeadline(
       .slice(-2)
       .reverse()
   )
-  const effect = [pos && `${pos} 우호`, neg && `${neg} 부담`].filter(Boolean).join(' / ')
+  const effect = [pos && `${pos} 강세`, neg && `${neg} 약세`].filter(Boolean).join(' / ')
   return `${FACTOR_LABELS[main]} ${stepBadge(STEP_SCALES[main], steps[main])}${
     rest.length ? ` 외 ${rest.length}개 변수` : ''
-  } → ${effect || '테마별 영향은 중립 범위'}`
+  } → ${effect || '테마별 영향은 보합'}`
 }
 
 export function SimulatorPage({
@@ -164,7 +164,6 @@ export function SimulatorPage({
             <ReactionMeters
               reactions={simulator.reactions}
               scores={reactionScores}
-              mode="change"
               className="flex flex-1 flex-col justify-between gap-3.5"
               onOpenHelp={onOpenHelp}
             />
@@ -175,7 +174,7 @@ export function SimulatorPage({
           no="03"
           title="테마 · 섹터 파급"
           sub="가정에 따른 예상 영향"
-          description="초록은 우호, 빨강은 부담입니다. 현재 1D는 가정과 무관한 실제 등락률입니다."
+          description="초록은 강세, 빨강은 약세입니다. 현재 1D는 가정과 무관한 실제 등락률입니다."
           simulator={simulator}
           shocks={shocks}
           onOpenHelp={onOpenHelp}

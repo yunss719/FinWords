@@ -6,10 +6,15 @@ export type ThemeGroup = ThemeImpactItem['group']
 export interface ScoredTheme extends ThemeImpactItem {
   score: number
   topFactor: string
+  /** 원인 5축별 기여 점수. 모두 더하면 score가 됩니다. 절댓값이 큰 순서입니다. */
+  drivers: { id: string; value: number }[]
 }
 
-/** 이 점수부터 우호·부담으로 분류합니다. */
+/** 이 점수부터 강세·약세로 분류합니다. */
 export const THEME_THRESHOLD = 14
+
+/** 가중합을 -100 ~ +100 범위로 맞추는 나눗수 */
+const THEME_DIVISOR = 1.5
 
 export const FACTOR_LABELS: Record<string, string> = {
   POLICY_RATE: '금리',
@@ -44,15 +49,42 @@ export function computeReactions(reactions: CoupledReaction[], shocks: Scores): 
   )
 }
 
+/** 연쇄 반응을 거친 몫까지 원인 5축으로 되돌립니다. 상한(±100)에 걸린 만큼은 비례해서 줄입니다. */
+function attributeToDrivers(
+  weights: Scores,
+  reactions: CoupledReaction[],
+  state: Scores,
+  shocks: Scores,
+  score: number
+) {
+  const totals: Scores = {}
+  const add = (id: string, v: number) => (totals[id] = (totals[id] ?? 0) + v)
+  for (const [key, weight] of Object.entries(weights)) {
+    const reaction = reactions.find((r) => r.id === key)
+    if (!reaction) {
+      add(key, (state[key] ?? 0) * weight)
+      continue
+    }
+    const raw = weightedSum(reaction.weights, shocks)
+    const kept = raw ? state[key] / raw : 1
+    for (const [driver, w] of Object.entries(reaction.weights)) {
+      add(driver, (shocks[driver] ?? 0) * w * kept * weight)
+    }
+  }
+  const sum = Object.values(totals).reduce((a, b) => a + b, 0)
+  const scale = sum ? score / sum : 1 / THEME_DIVISOR
+  return Object.entries(totals)
+    .map(([id, v]) => ({ id, value: v * scale }))
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+}
+
 /**
  * 원인 점수(-100 ~ +100)로 테마별 예상 영향을 계산합니다.
- * explainBy가 'driver'면 연쇄 반응을 거친 몫까지 원인 5축으로 되돌려 가장 큰 이유를 찾습니다.
  */
 export function scoreThemes(
   simulator: SimulatorPayload,
   shocks: Scores,
-  group: ThemeGroup,
-  explainBy: 'factor' | 'driver' = 'factor'
+  group: ThemeGroup
 ): ScoredTheme[] {
   const state = { ...shocks, ...computeReactions(simulator.reactions, shocks) }
 
@@ -60,29 +92,22 @@ export function scoreThemes(
     .filter((t) => t.group === group)
     .map((item) => {
       const contributions: Scores = {}
-      const add = (key: string, v: number) => (contributions[key] = (contributions[key] ?? 0) + v)
       for (const [key, weight] of Object.entries(item.weights)) {
-        const reaction =
-          explainBy === 'driver' ? simulator.reactions.find((r) => r.id === key) : undefined
-        if (reaction) {
-          for (const [driver, w] of Object.entries(reaction.weights)) {
-            add(driver, (shocks[driver] ?? 0) * w * weight)
-          }
-        } else {
-          add(key, (state[key] ?? 0) * weight)
-        }
+        contributions[key] = (state[key] ?? 0) * weight
       }
       const [topKey, topValue] = Object.entries(contributions).reduce(
         (best, cur) => (Math.abs(cur[1]) > Math.abs(best[1]) ? cur : best),
         ['', 0]
       )
+      const score = clamp(weightedSum(item.weights, state) / THEME_DIVISOR, -100, 100)
       return {
         ...item,
-        score: clamp(weightedSum(item.weights, state) / 1.5, -100, 100),
+        score,
+        drivers: attributeToDrivers(item.weights, simulator.reactions, state, shocks, score),
         topFactor:
           Math.abs(topValue) >= 8
-            ? `${FACTOR_LABELS[topKey] ?? topKey} ${topValue > 0 ? '우호' : '부담'}`
-            : '중립 구간',
+            ? `${FACTOR_LABELS[topKey] ?? topKey} ${topValue > 0 ? '+' : '-'}`
+            : '뚜렷한 원인 없음',
       }
     })
     .sort((a, b) => b.score - a.score)

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
-import { AsOfDate, Dot } from '@/components/dashboard/IndicatorMeta'
+import type { ReactNode } from 'react'
+import { AsOfDate, CachedBadge, Dot } from '@/components/dashboard/IndicatorMeta'
 import { HelpButton, SectionTitle, SelectableLabel } from '@/components/dashboard/SectionTitle'
 import { Badge } from '@/components/ui/badge'
-import { THEME_THRESHOLD, fmtSigned, scoreThemes } from '@/lib/macroEngine'
-import type { Scores, ThemeGroup } from '@/lib/macroEngine'
+import { FACTOR_LABELS, THEME_THRESHOLD, fmtSigned, scoreThemes } from '@/lib/macroEngine'
+import type { ScoredTheme, Scores, ThemeGroup } from '@/lib/macroEngine'
 import { cn } from '@/lib/utils'
 import type { IndicatorHelp, SimulatorPayload } from '@/types/macro'
 
@@ -19,10 +20,78 @@ interface ThemeImpactPanelProps {
   description: string
   simulator: SimulatorPayload
   shocks: Scores
-  /** 최신 지표 기준일 때만 실제 등락과 방향이 맞았는지 표시합니다. */
-  compareActual?: boolean
+  /** 최신 지표 기준일 때만 전달합니다. 원인별 기여와, 일간 원인만으로 본 실제 등락 일치 여부를 표시합니다. */
+  dailyShocks?: Scores
+  /** 제목과 테마 목록 사이에 넣을 내용 */
+  children?: ReactNode
   onOpenHelp: (help: IndicatorHelp) => void
   onSelectChartKey?: (key: string) => void
+}
+
+const SHOWN_DRIVERS = 3
+
+/** 어떤 원인이 이 테마를 올리고(+) 내리는지(-) 큰 순서로 보여 줍니다. */
+function DriverContributions({ drivers }: { drivers: ScoredTheme['drivers'] }) {
+  const visible = drivers.filter((d) => Math.round(d.value) !== 0)
+  const shown = visible.slice(0, SHOWN_DRIVERS)
+  const rest = visible.slice(SHOWN_DRIVERS)
+  if (!shown.length) {
+    return <p className="text-muted-foreground text-[11px]">작용한 원인이 거의 없습니다</p>
+  }
+  return (
+    <ul aria-label="원인별 기여" className="flex flex-col gap-0.5 text-[11px]">
+      {shown.map(({ id, value }) => {
+        const good = value > 0
+        return (
+          <li key={id} className="grid grid-cols-[5.75rem_1fr_1.75rem] items-center gap-1.5">
+            <span className="truncate">
+              {FACTOR_LABELS[id] ?? id}{' '}
+              <span
+                className={cn(
+                  'font-semibold',
+                  good
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-rose-700 dark:text-rose-400'
+                )}
+              >
+                {good ? '+' : '-'}
+              </span>
+            </span>
+            <span className="h-1.5">
+              <span
+                className={cn('block h-full rounded-full', good ? 'bg-emerald-600' : 'bg-rose-600')}
+                style={{ width: `${Math.max(4, Math.min(100, Math.abs(value) * 2))}%` }}
+              />
+            </span>
+            <span className="text-right font-semibold tabular-nums">{fmtSigned(value)}</span>
+          </li>
+        )
+      })}
+      {rest.length > 0 && (
+        <li className="text-muted-foreground tabular-nums">
+          그 외 {rest.map((d) => `${FACTOR_LABELS[d.id] ?? d.id} ${fmtSigned(d.value)}`).join(' · ')}
+        </li>
+      )}
+    </ul>
+  )
+}
+
+/** 실제 1D 등락과의 비교. 하루 전 등락과 시차가 맞지 않는 주간·월간 원인은 뺀 점수로 판정합니다. */
+function DailyMatch({ item, dailyScore }: { item: ScoredTheme; dailyScore: number }) {
+  if (item.demo) return <>비교 제외</>
+  const expected = `일간 원인만 ${fmtSigned(dailyScore)}`
+  if (Math.abs(dailyScore) < THEME_THRESHOLD || item.change1DPct === 0) {
+    return <span className="tabular-nums">{expected} · 비교 제외</span>
+  }
+  const match = dailyScore > 0 === item.change1DPct > 0
+  return (
+    <span className="tabular-nums">
+      {expected} ·{' '}
+      <span className="text-foreground font-semibold">
+        {match ? '일치' : '불일치'}
+      </span>
+    </span>
+  )
 }
 
 export function ThemeImpactPanel({
@@ -32,14 +101,21 @@ export function ThemeImpactPanel({
   description,
   simulator,
   shocks,
-  compareActual = false,
+  dailyShocks,
+  children,
   onOpenHelp,
   onSelectChartKey,
 }: ThemeImpactPanelProps) {
   const [group, setGroup] = useState<ThemeGroup>('THEME')
   const themes = useMemo(
-    () => scoreThemes(simulator, shocks, group, compareActual ? 'driver' : 'factor'),
-    [simulator, shocks, group, compareActual]
+    () => scoreThemes(simulator, shocks, group),
+    [simulator, shocks, group]
+  )
+  const dailyScores = useMemo(
+    () =>
+      dailyShocks &&
+      Object.fromEntries(scoreThemes(simulator, dailyShocks, group).map((t) => [t.id, t.score])),
+    [simulator, dailyShocks, group]
   )
 
   return (
@@ -69,14 +145,14 @@ export function ThemeImpactPanel({
         </div>
       </div>
 
+      {children}
+
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {themes.map((item) => {
           const isPos = item.score >= THEME_THRESHOLD
           const isNeg = item.score <= -THEME_THRESHOLD
           const pct = 50 + item.score / 2
           const actualUp = item.change1DPct >= 0
-          const comparable =
-            compareActual && (isPos || isNeg) && !item.demo && item.change1DPct !== 0
 
           return (
             <div
@@ -102,8 +178,7 @@ export function ThemeImpactPanel({
                   variant={isPos ? 'positive' : isNeg ? 'risk' : 'secondary'}
                   className="tabular-nums"
                 >
-                  {compareActual && '예상 '}
-                  {isPos ? '우호' : isNeg ? '부담' : '중립'} {fmtSigned(item.score)}
+                  {isPos ? '강세' : isNeg ? '약세' : '보합'} {fmtSigned(item.score)}
                 </Badge>
               </div>
 
@@ -118,6 +193,8 @@ export function ThemeImpactPanel({
                   style={{ left: `${Math.min(50, pct)}%`, width: `${Math.abs(pct - 50)}%` }}
                 />
               </div>
+
+              {dailyScores && <DriverContributions drivers={item.drivers} />}
 
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-muted-foreground inline-flex min-w-0 items-baseline gap-1">
@@ -134,20 +211,25 @@ export function ThemeImpactPanel({
                       : 'text-rose-700 dark:text-rose-400'
                   )}
                 >
-                  {compareActual ? '실제 1D' : '현재 1D'} {item.change1DLabel}
+                  {dailyScores ? '실제 1D' : '현재 1D'} {item.change1DLabel}
                 </span>
               </div>
 
-              <div className="text-muted-foreground flex items-center justify-between gap-2 text-[11px]">
-                <span className="truncate">{item.topFactor}</span>
-                <span className="shrink-0 tabular-nums">
-                  {comparable
-                    ? actualUp === isPos
-                      ? '예상과 일치'
-                      : '예상과 엇갈림'
-                    : `MA20 ${item.ma20GapPct >= 0 ? '+' : ''}${item.ma20GapPct.toFixed(1)}%`}
-                </span>
-              </div>
+              {item.cached && (
+                <CachedBadge cached={item.cached} fetchedAt={item.fetchedAt} className="w-fit" />
+              )}
+              {dailyScores ? (
+                <div className="text-muted-foreground mt-auto border-t border-slate-900/10 pt-1.5 text-[11px] dark:border-white/10">
+                  <DailyMatch item={item} dailyScore={dailyScores[item.id] ?? 0} />
+                </div>
+              ) : (
+                <div className="text-muted-foreground flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate">{item.topFactor}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {`MA20 ${item.ma20GapPct >= 0 ? '+' : ''}${item.ma20GapPct.toFixed(1)}%`}
+                  </span>
+                </div>
+              )}
             </div>
           )
         })}

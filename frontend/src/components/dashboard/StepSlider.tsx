@@ -1,4 +1,4 @@
-import { AsOfDate, Dot } from '@/components/dashboard/IndicatorMeta'
+import { AsOfDate, CachedBadge, Dot } from '@/components/dashboard/IndicatorMeta'
 import { HelpButton } from '@/components/dashboard/SectionTitle'
 import { cadenceOf } from '@/lib/asOf'
 import { scaleRange, stepBadge, stepOption } from '@/lib/simulatorSteps'
@@ -66,6 +66,7 @@ export function StepSlider({ driver, scale, value, onChange, onOpenHelp }: StepS
             </>
           )}
           <AsOfDate date={driver.asOfDate} cadence={cadenceOf(driver.changeLabel)} />
+          <CachedBadge cached={driver.cached} fetchedAt={driver.fetchedAt} />
         </span>
       </div>
 

@@ -35,7 +35,7 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const [selectedKey, setSelectedKey] = useState('DGS10')
+  const [selectedKey, setSelectedKey] = useState('DFII10')
   const [range, setRange] = useState('1Y')
   const [history, setHistory] = useState<HistoryResponse | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
@@ -117,8 +117,8 @@ export function App() {
                   {overview.dataSource === 'LIVE'
                     ? '실시간 연동'
                     : overview.dataSource === 'PARTIAL'
-                      ? '부분 실시간 (일부 샘플)'
-                      : '데모 모드'}
+                      ? '부분 실시간 (일부 미수집)'
+                      : '미연동'}
                 </Badge>
               )}
             </div>
@@ -210,7 +210,7 @@ export function App() {
             )}
 
             <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-              <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · CNN Fear &amp; Greed</span>
+              <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · OECD · CNN Fear &amp; Greed</span>
               <span className="tabular-nums">
                 마지막 갱신 (KST):{' '}
                 {new Date(overview.generatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}

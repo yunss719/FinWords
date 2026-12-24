@@ -29,30 +29,51 @@ export interface AsOfSummary {
   /** 예: ["일간 12/18~12/22", "주간 12/11~12/12", "월간 10월~11월"] */
   parts: string[]
   sampleCount: number
+  cachedCount: number
+}
+
+/** ISO 시각 문자열을 KST "12/23 09:30 수집" 형식으로 바꿉니다. */
+export function formatFetchedAt(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul',
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const map = Object.fromEntries(fmt.formatToParts(d).map((p) => [p.type, p.value]))
+  return `${map.month}/${map.day} ${map.hour}:${map.minute} 수집`
 }
 
 /** 화면에 쓰인 모든 지표의 기준일을 발표 주기별 범위로 요약합니다. */
 export function summarizeAsOf(overview: MarketOverviewResponse): AsOfSummary {
   const dates: Record<Cadence, Set<string>> = { 일간: new Set(), 주간: new Set(), 월간: new Set() }
   const samples = new Set<string>()
-  const add = (key: string, asOf: string | null | undefined, cadence: Cadence) => {
+  const cachedKeys = new Set<string>()
+  const add = (key: string, asOf: string | null | undefined, cadence: Cadence, cached?: boolean) => {
     if (asOf) dates[cadence].add(asOf)
     else if (asOf === null) samples.add(key)
+    if (cached) cachedKeys.add(key)
   }
 
   const { simulator } = overview
   for (const i of [
     ...overview.coreIndicators,
-    ...overview.riskSignals,
+    ...overview.auxiliaryIndicators,
     ...overview.globalIndices,
     ...overview.macroFxCommodities,
   ]) {
-    add(i.key, i.asOfDate, cadenceOf(i.changeLabel))
+    add(i.key, i.asOfDate, cadenceOf(i.changeLabel), i.cached)
+    if (i.detail) add(i.detail.key, i.detail.asOfDate, cadenceOf(i.detail.changeLabel))
   }
   for (const i of [...(simulator?.drivers ?? []), ...(simulator?.reactions ?? [])]) {
-    add(i.indicatorKey, i.asOfDate, cadenceOf(i.changeLabel))
+    add(i.indicatorKey, i.asOfDate, cadenceOf(i.changeLabel), i.cached)
   }
-  for (const t of simulator?.themes ?? []) add(t.ticker, t.asOfDate, '일간')
+  for (const t of simulator?.themes ?? []) add(t.ticker, t.asOfDate, '일간', t.cached)
 
   const parts = (Object.keys(dates) as Cadence[]).flatMap((cadence) => {
     const sorted = [...dates[cadence]].sort()
@@ -61,11 +82,15 @@ export function summarizeAsOf(overview: MarketOverviewResponse): AsOfSummary {
     const last = shortDate(sorted[sorted.length - 1], cadence)
     return [`${cadence} ${first === last ? last : `${first}~${last}`}`]
   })
-  return { parts, sampleCount: samples.size }
+  return { parts, sampleCount: samples.size, cachedCount: cachedKeys.size }
 }
 
-/** 예: "기준일 일간 12/18~12/22 · 월간 10월~11월 · 샘플 1개". 표시할 내용이 없으면 빈 문자열 */
-export function formatAsOfSummary({ parts, sampleCount }: AsOfSummary): string {
-  const items = [...parts, ...(sampleCount ? [`샘플 ${sampleCount}개`] : [])]
+/** 예: "기준일 일간 12/18~12/22 · 캐시 2개 · 샘플 1개". 표시할 내용이 없으면 빈 문자열 */
+export function formatAsOfSummary({ parts, sampleCount, cachedCount }: AsOfSummary): string {
+  const items = [
+    ...parts,
+    ...(cachedCount ? [`캐시 유지 ${cachedCount}개`] : []),
+    ...(sampleCount ? [`미수집 ${sampleCount}개`] : []),
+  ]
   return items.length ? `기준일 ${items.join(' · ')}` : ''
 }

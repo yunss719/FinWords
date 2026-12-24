@@ -14,6 +14,14 @@ export interface IndicatorPoint {
   value: number
 }
 
+export interface IndicatorDetail {
+  key: string
+  label: string
+  formattedValue: string
+  changeLabel: string
+  asOfDate?: string | null
+}
+
 export interface IndicatorSnapshot {
   key: string
   label: string
@@ -26,13 +34,21 @@ export interface IndicatorSnapshot {
   unit: string
   signal: SignalLevel
   signalText: string
-  percentile1Y: number
+  /** 최근 1년 중 위치 (0~100). 값 자체가 0~100 점수인 지표는 null */
+  percentile1Y: number | null
+  positionBasis: 'PERCENTILE_1Y' | 'SCORE_0_100'
   description: string
   updatedAt: string
   demo: boolean
+  /** 이번 호출 실패/차단으로 직전 정상 캐시를 유지 중인지 여부 */
+  cached?: boolean
   help?: IndicatorHelp
   /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
   asOfDate?: string | null
+  /** 카드에 함께 보여 줄 보조 값 */
+  detail?: IndicatorDetail | null
+  /** 지수·환율 테이블에 표시할 지표의 고정 성격 태그 */
+  role?: string | null
 }
 
 export interface RegimeAssessment {
@@ -44,6 +60,20 @@ export interface RegimeAssessment {
   keyDrivers: string[]
 }
 
+/** 원인 점수를 만든 자료 하나 */
+export interface ShockComponent {
+  indicatorKey: string
+  label: string
+  cadence: '일간' | '주간' | '월간'
+  asOfDate?: string | null
+  /** 발표 후 지난 날짜(추정). 일간·샘플 자료면 null */
+  daysSinceRelease: number | null
+  /** 0~1. 1이면 비중을 줄이지 않은 자료 */
+  decayWeight: number
+  rawScore: number
+  effectiveScore: number
+}
+
 export interface SimulatorFactor {
   id: string
   label: string
@@ -51,11 +81,18 @@ export interface SimulatorFactor {
   formattedValue: string
   changeLabel: string
   liveShock: number
+  /** 오래된 주간·월간 자료의 비중을 줄인 점수 */
+  effectiveShock: number
+  /** 일간 자료만의 점수. 실제 1D 등락과 비교할 때 씁니다. */
+  dailyShock: number
+  components: ShockComponent[]
   lowLabel: string
   highLabel: string
   help: IndicatorHelp
   /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
   asOfDate?: string | null
+  cached?: boolean
+  fetchedAt?: string | null
 }
 
 export interface CoupledReaction {
@@ -64,7 +101,14 @@ export interface CoupledReaction {
   indicatorKey: string
   formattedValue: string
   changeLabel: string
-  liveLevel: number
+  /** 최근 1년 중 위치 (0~100) */
+  percentile1Y: number
+  /** 절대 위험 기준. 국면 판정과 같은 임계값을 씁니다. */
+  signal: SignalLevel
+  signalText: string
+  signalRule: string
+  changeDirection: 'UP' | 'DOWN' | 'FLAT'
+  statusText: string
   lowLabel: string
   highLabel: string
   higherIsRisk: boolean
@@ -72,6 +116,8 @@ export interface CoupledReaction {
   help: IndicatorHelp
   /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
   asOfDate?: string | null
+  cached?: boolean
+  fetchedAt?: string | null
 }
 
 export interface ThemeImpactItem {
@@ -88,6 +134,8 @@ export interface ThemeImpactItem {
   demo: boolean
   /** 마지막 관측일 (yyyy-MM-dd). 샘플 데이터면 null */
   asOfDate?: string | null
+  cached?: boolean
+  fetchedAt?: string | null
 }
 
 export interface SimulatorPreset {
@@ -109,7 +157,7 @@ export interface MarketOverviewResponse {
   dataSource: 'LIVE' | 'PARTIAL' | 'DEMO'
   regime: RegimeAssessment
   coreIndicators: IndicatorSnapshot[]
-  riskSignals: IndicatorSnapshot[]
+  auxiliaryIndicators: IndicatorSnapshot[]
   globalIndices: IndicatorSnapshot[]
   macroFxCommodities: IndicatorSnapshot[]
   simulator: SimulatorPayload
