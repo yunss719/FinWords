@@ -52,14 +52,14 @@ export function IndicatorHelpModal({ help, onClose }: IndicatorHelpModalProps) {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="bg-muted/60 flex flex-col gap-1 rounded-lg border p-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <ArrowUpRight className="size-3.5 text-rose-600 dark:text-rose-400" />
+                <ArrowUpRight className="size-3.5 text-muted-foreground" />
                 <span>수치가 오를 때 (높을 때)</span>
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">{help.whenHigh}</p>
             </div>
             <div className="bg-muted/60 flex flex-col gap-1 rounded-lg border p-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <ArrowDownRight className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                <ArrowDownRight className="size-3.5 text-muted-foreground" />
                 <span>수치가 내릴 때 (낮을 때)</span>
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">{help.whenLow}</p>

@@ -78,37 +78,67 @@ function attributeToDrivers(
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
 }
 
-/**
- * 원인 점수(-100 ~ +100)로 테마별 예상 영향을 계산합니다.
- */
+function scoreTheme(item: ThemeImpactItem, reactions: CoupledReaction[], shocks: Scores): ScoredTheme {
+  const state = { ...shocks, ...computeReactions(reactions, shocks) }
+  const [topKey, topValue] = Object.entries(item.weights)
+    .map(([key, weight]): [string, number] => [key, (state[key] ?? 0) * weight])
+    .reduce((best, cur) => (Math.abs(cur[1]) > Math.abs(best[1]) ? cur : best), ['', 0])
+  const score = clamp(weightedSum(item.weights, state) / THEME_DIVISOR, -100, 100)
+  return {
+    ...item,
+    score,
+    drivers: attributeToDrivers(item.weights, reactions, state, shocks, score),
+    topFactor:
+      Math.abs(topValue) >= 8
+        ? `${FACTOR_LABELS[topKey] ?? topKey} ${topValue > 0 ? '+' : '-'}`
+        : '뚜렷한 원인 없음',
+  }
+}
+
+/** 원인 점수(-100 ~ +100)로 테마별 예상 영향을 계산해 높은 순서로 돌려줍니다. */
 export function scoreThemes(
   simulator: SimulatorPayload,
   shocks: Scores,
   group: ThemeGroup
 ): ScoredTheme[] {
-  const state = { ...shocks, ...computeReactions(simulator.reactions, shocks) }
-
   return simulator.themes
     .filter((t) => t.group === group)
-    .map((item) => {
-      const contributions: Scores = {}
-      for (const [key, weight] of Object.entries(item.weights)) {
-        contributions[key] = (state[key] ?? 0) * weight
-      }
-      const [topKey, topValue] = Object.entries(contributions).reduce(
-        (best, cur) => (Math.abs(cur[1]) > Math.abs(best[1]) ? cur : best),
-        ['', 0]
-      )
-      const score = clamp(weightedSum(item.weights, state) / THEME_DIVISOR, -100, 100)
-      return {
-        ...item,
-        score,
-        drivers: attributeToDrivers(item.weights, simulator.reactions, state, shocks, score),
-        topFactor:
-          Math.abs(topValue) >= 8
-            ? `${FACTOR_LABELS[topKey] ?? topKey} ${topValue > 0 ? '+' : '-'}`
-            : '뚜렷한 원인 없음',
-      }
-    })
+    .map((item) => scoreTheme(item, simulator.reactions, shocks))
     .sort((a, b) => b.score - a.score)
+}
+
+export interface DailyMatch {
+  result: 'MATCH' | 'MISMATCH' | 'EXCLUDED'
+  /** ETF와 기준일이 같은 일간 원인만으로 계산한 점수 */
+  score: number
+  /** 그 점수에 쓰인 원인 수 */
+  causeCount: number
+}
+
+/**
+ * 실제 1D 등락과 예상 방향을 비교합니다. 시장마다 날짜가 넘어가는 시각이 달라서, ETF와 기준일이 같은 일간 원인만
+ * 씁니다. 하루치 등락이 아니거나 점수가 보합이면 비교하지 않습니다.
+ */
+export function matchDaily(simulator: SimulatorPayload, item: ThemeImpactItem): DailyMatch {
+  const shocks: Scores = {}
+  let causeCount = 0
+  for (const driver of simulator.drivers) {
+    const sameDay = driver.components.filter(
+      (c) => c.cadence === '일간' && c.asOfDate && c.asOfDate === item.asOfDate && c.rawScore !== 0
+    )
+    causeCount += sameDay.length
+    shocks[driver.id] = clamp(sameDay.reduce((sum, c) => sum + c.rawScore, 0), -100, 100)
+  }
+  const { score } = scoreTheme(item, simulator.reactions, shocks)
+  const comparable =
+    !item.demo &&
+    (item.changePeriod ?? '1D') === '1D' &&
+    item.change1DPct !== 0 &&
+    Math.abs(score) >= THEME_THRESHOLD
+  const result = !comparable
+    ? 'EXCLUDED'
+    : score > 0 === item.change1DPct > 0
+      ? 'MATCH'
+      : 'MISMATCH'
+  return { result, score, causeCount }
 }

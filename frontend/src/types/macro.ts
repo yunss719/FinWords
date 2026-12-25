@@ -49,6 +49,10 @@ export interface IndicatorSnapshot {
   detail?: IndicatorDetail | null
   /** 지수·환율 테이블에 표시할 지표의 고정 성격 태그 */
   role?: string | null
+  /** 5거래일 전 대비 변화율(%). 가격 지표가 아니면 null */
+  change5DPct?: number | null
+  /** 최근 1년 최고 종가 대비(%, 0 이하). 가격 지표가 아니면 null */
+  fromHigh1YPct?: number | null
 }
 
 export interface RegimeAssessment {
@@ -83,7 +87,7 @@ export interface SimulatorFactor {
   liveShock: number
   /** 오래된 주간·월간 자료의 비중을 줄인 점수 */
   effectiveShock: number
-  /** 일간 자료만의 점수. 실제 1D 등락과 비교할 때 씁니다. */
+  /** 일간 자료만의 점수 */
   dailyShock: number
   components: ShockComponent[]
   lowLabel: string
@@ -103,7 +107,7 @@ export interface CoupledReaction {
   changeLabel: string
   /** 최근 1년 중 위치 (0~100) */
   percentile1Y: number
-  /** 절대 위험 기준. 국면 판정과 같은 임계값을 씁니다. */
+  /** 절대 위험 기준. 지표 배지와 같은 임계값을 씁니다. */
   signal: SignalLevel
   signalText: string
   signalRule: string
@@ -128,6 +132,8 @@ export interface ThemeImpactItem {
   formattedPrice: string
   change1DPct: number
   change1DLabel: string
+  /** 비교 기간. 정상이면 "1D", 중간 거래일이 빠졌으면 "12/22 대비" */
+  changePeriod?: string
   ma20GapPct: number
   weights: Record<string, number>
   help: IndicatorHelp

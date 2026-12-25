@@ -139,7 +139,7 @@ export function TrendChartCard({ history, loading, range, onRangeChange }: Trend
           </div>
         </div>
         <CardDescription>
-          핵심 지표 카드나 보조 지표 행을 클릭하면 해당 지표의 추세를 이 차트에서 바로 확인할 수 있습니다.
+          지표를 누르면 이 차트에 추세가 표시됩니다.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -184,6 +184,7 @@ export function TrendChartCard({ history, loading, range, onRangeChange }: Trend
                   strokeWidth={2}
                   fill="url(#macroFill)"
                   dot={false}
+                  isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>

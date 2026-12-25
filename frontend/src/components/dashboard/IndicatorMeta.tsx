@@ -1,49 +1,59 @@
-import { cadenceOf, formatAsOf, formatFetchedAt, splitChangeLabel } from '@/lib/asOf'
+import {
+  cadenceOf,
+  formatAsOf,
+  formatFetchedAt,
+  skippedComparison,
+  splitChangeLabel,
+} from '@/lib/asOf'
 import type { Cadence } from '@/lib/asOf'
+import type { SignalLevel } from '@/types/macro'
 import { cn } from '@/lib/utils'
 
-/** 오르면 시장에 우호적인 지표. 나머지(금리·유가·환율·VIX 등)는 오르면 부담으로 봅니다. */
-const HIGHER_IS_GOOD = new Set([
-  '^GSPC',
-  '^IXIC',
-  '^KS11',
-  '^SOX',
-  'T10Y2Y',
-  'CNN_FG',
-  'OECD_CLI_G20',
-  'OECD_CLI_CHN',
-  'PAYEMS',
-  'RSP_SPY',
-  'COPPER_GOLD',
-])
+/** 상태 배지 색: 안정 초록 · 주의 주황 · 위험 빨강 · 보통 회색 */
+export function badgeVariant(signal: SignalLevel) {
+  switch (signal) {
+    case 'POSITIVE':
+      return 'positive' as const
+    case 'WARNING':
+      return 'warning' as const
+    case 'RISK':
+      return 'risk' as const
+    default:
+      return 'secondary' as const
+  }
+}
 
-/** 변화량만 표시합니다. 색은 화면 전체 규칙(초록 우호 · 빨강 부담)을 따릅니다. */
-export function ChangeValue({
-  changeLabel,
-  indicatorKey,
-  className,
-}: {
-  changeLabel: string
-  indicatorKey: string
-  className?: string
-}) {
-  const { change, period } = splitChangeLabel(changeLabel)
-  const n = /^[+-]/.test(change) ? parseFloat(change) : 0
-  const good = n > 0 === HIGHER_IS_GOOD.has(indicatorKey)
+/** 변화 방향은 ▲/▼로만 나타냅니다. 색은 위험 상태 전용이라 변화량에는 쓰지 않습니다. */
+export function DirectionalChange({ change }: { change: string }) {
+  const n = parseFloat(change) || 0
   return (
     <span
-      title={period ? `변화 기준: ${period}` : undefined}
-      className={cn(
-        'font-semibold tabular-nums',
-        !n
-          ? 'text-muted-foreground'
-          : good
-            ? 'text-emerald-700 dark:text-emerald-400'
-            : 'text-rose-700 dark:text-rose-400',
-        className
-      )}
+      className={cn('font-semibold tabular-nums', n ? 'text-foreground' : 'text-muted-foreground')}
     >
-      {change}
+      {n ? `${n > 0 ? '▲' : '▼'} ${change}` : change.replace(/^[+-]/, '')}
+    </span>
+  )
+}
+
+/** 변화량과, 중간 관측이 빠졌을 때의 실제 비교 대상 */
+export function ChangeValue({ changeLabel }: { changeLabel: string }) {
+  const { change, period } = splitChangeLabel(changeLabel)
+  return (
+    <span title={period ? `변화 기준: ${period}` : undefined}>
+      <DirectionalChange change={change} />
+      <SkippedComparison changeLabel={changeLabel} />
+    </span>
+  )
+}
+
+/** 중간 관측이 빠졌을 때만 실제 비교 대상을 변화량 옆에 적습니다. */
+export function SkippedComparison({ changeLabel }: { changeLabel: string }) {
+  const target = skippedComparison(changeLabel)
+  if (!target) return null
+  return (
+    <span className="text-muted-foreground text-[11px] font-normal whitespace-nowrap">
+      {' '}
+      ({target})
     </span>
   )
 }
@@ -109,14 +119,12 @@ export function CachedBadge({
 export function IndicatorMeta({
   value,
   changeLabel,
-  indicatorKey,
   asOfDate,
   cached,
   fetchedAt,
 }: {
   value: string
   changeLabel: string
-  indicatorKey: string
   asOfDate?: string | null
   cached?: boolean
   fetchedAt?: string | null
@@ -125,7 +133,7 @@ export function IndicatorMeta({
     <span className="inline-flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
       <span className="text-foreground text-[13px] font-bold tabular-nums">{value}</span>
       <Dot />
-      <ChangeValue changeLabel={changeLabel} indicatorKey={indicatorKey} />
+      <ChangeValue changeLabel={changeLabel} />
       {asOfDate !== undefined && <Dot />}
       <AsOfDate date={asOfDate} cadence={cadenceOf(changeLabel)} className="text-[11px]" />
       <CachedBadge cached={cached} fetchedAt={fetchedAt} />

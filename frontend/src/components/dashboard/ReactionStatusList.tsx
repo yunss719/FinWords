@@ -1,38 +1,40 @@
-import { AsOfDate, CachedBadge, Dot } from '@/components/dashboard/IndicatorMeta'
+import { CachedBadge } from '@/components/dashboard/IndicatorMeta'
 import { PositionTrack } from '@/components/dashboard/PositionTrack'
 import { HelpButton, SectionTitle, SelectableLabel } from '@/components/dashboard/SectionTitle'
-import { cadenceOf, splitChangeLabel } from '@/lib/asOf'
 import { cn } from '@/lib/utils'
 import type { CoupledReaction, IndicatorHelp, SignalLevel } from '@/types/macro'
 
-/** 색은 국면 판정과 같은 절대 위험 기준만 나타냅니다. */
-const TONES: Record<SignalLevel, { marker: string; text: string; legend: string }> = {
+/** 색은 지표 배지와 같은 절대 기준만 나타냅니다. 달러처럼 국면 판정에 쓰지 않는 축도 있습니다. */
+const TONES: Record<SignalLevel, { marker: string; legend: string }> = {
   POSITIVE: {
     marker: 'bg-emerald-600 dark:bg-emerald-500',
-    text: 'text-emerald-700 dark:text-emerald-400',
     legend: '안정',
   },
   WARNING: {
     marker: 'bg-amber-500',
-    text: 'text-amber-700 dark:text-amber-400',
     legend: '주의',
   },
   RISK: {
     marker: 'bg-rose-600 dark:bg-rose-500',
-    text: 'text-rose-700 dark:text-rose-400',
     legend: '위험',
   },
   NEUTRAL: {
     marker: 'bg-slate-500 dark:bg-slate-400',
-    text: 'text-muted-foreground',
     legend: '중립·참고',
   },
 }
 
 /** 값이 높을수록 긴축인 NFCI는 '유동성'이라고 쓰면 막대 방향과 반대로 읽혀 이름을 바꿉니다. */
-const LABELS: Record<string, string> = { LIQUIDITY: '금융여건 (NFCI · 높을수록 긴축)' }
+const LABELS: Record<string, string> = { LIQUIDITY: '금융여건 (NFCI)' }
 
-const ARROWS = { UP: '▲', DOWN: '▼', FLAT: '' }
+/** 높을수록 부담인 축은 '최고'가 좋은 뜻으로 읽히지 않게 막대 끝에 방향을 함께 적습니다. */
+const TRACK_ENDS: Record<string, { low?: string; high: string }> = {
+  LIQUIDITY: { low: '1년 최저(완화)', high: '최고(긴축)' },
+  REAL_YIELD: { high: '최고(부담)' },
+  INFLATION: { high: '최고(부담)' },
+  USD_FX: { high: '최고(부담)' },
+  CREDIT_RISK: { low: '1년 최저(안정)', high: '최고(부담)' },
+}
 
 interface ReactionStatusListProps {
   reactions: CoupledReaction[]
@@ -40,7 +42,7 @@ interface ReactionStatusListProps {
   onSelectChartKey: (key: string) => void
 }
 
-/** 현재값 · 직전 변화 · 1년 위치 · 절대 위험 기준을 한 번에 보여 주는 연쇄 반응 상태 */
+/** 연쇄 반응 6축을 한 줄씩: 기준 색 · 현재값 · 1년 위치 · 최근 방향 */
 export function ReactionStatusList({
   reactions,
   onOpenHelp,
@@ -49,10 +51,10 @@ export function ReactionStatusList({
   return (
     <>
       <div className="flex flex-col gap-1.5 border-b pb-2.5">
-        <SectionTitle title="현재 연쇄 반응 상태" sub="지금 수준과 최근 변화를 함께 표시" />
+        <SectionTitle title="현재 연쇄 반응 상태" sub="1년 중 위치와 최근 방향" />
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
           <span className="text-foreground/80 font-medium">
-            색 = 위험 기준(국면 판정과 동일) · 점 = 최근 1년 중 위치
+            색 = 절대 기준 (지표 배지와 동일) · 점 = 최근 1년 중 위치
           </span>
           <span className="flex flex-wrap items-center gap-x-3">
             {(['POSITIVE', 'WARNING', 'RISK', 'NEUTRAL'] as const).map((level) => (
@@ -65,52 +67,49 @@ export function ReactionStatusList({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-2">
         {reactions.map((r) => {
           const tone = TONES[r.signal]
           const label = LABELS[r.id] ?? r.label
           return (
-            <div key={r.id} className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <SelectableLabel label={label} onSelect={() => onSelectChartKey(r.indicatorKey)} />
-                  <HelpButton label={label} onClick={() => onOpenHelp(r.help)} />
-                </div>
+            <li
+              key={r.id}
+              title={`${r.signalText} · ${r.signalRule} (직전 변화 ${r.changeLabel})`}
+              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,13rem)_3.5rem_minmax(0,1fr)_auto]"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
                 <span
-                  title="최근 1년 중 위치와 직전 변화 방향"
-                  className="bg-secondary shrink-0 rounded-md border px-2 py-0.5 text-xs font-bold"
-                >
+                  role="img"
+                  aria-label={r.signalText}
+                  className={cn('size-2.5 shrink-0 rounded-full', tone.marker)}
+                />
+                <SelectableLabel label={label} onSelect={() => onSelectChartKey(r.indicatorKey)} />
+                <HelpButton label={label} onClick={() => onOpenHelp(r.help)} />
+              </div>
+              <span className="text-right text-sm font-bold tabular-nums">
+                {r.asOfDate ? r.formattedValue : '-'}
+              </span>
+              <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
+                {r.asOfDate ? (
+                  <PositionTrack
+                    position={r.percentile1Y}
+                    markerClassName={tone.marker}
+                    {...TRACK_ENDS[r.id]}
+                  />
+                ) : (
+                  <span className="text-muted-foreground text-[11px]">미수집</span>
+                )}
+              </div>
+              <span className="flex items-center gap-1">
+                <CachedBadge cached={r.cached} fetchedAt={r.fetchedAt} />
+                <span className="bg-secondary rounded-md border px-2 py-0.5 text-xs font-bold">
                   {r.statusText}
                 </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-1.5 text-xs">
-                <span className={cn('text-base font-extrabold tabular-nums', tone.text)}>
-                  {r.formattedValue}
-                </span>
-                <Dot />
-                <span className="font-semibold tabular-nums">
-                  {ARROWS[r.changeDirection]} {splitChangeLabel(r.changeLabel).change}
-                </span>
-                <Dot />
-                <AsOfDate
-                  date={r.asOfDate}
-                  cadence={cadenceOf(r.changeLabel)}
-                  className="text-[11px]"
-                />
-                <CachedBadge cached={r.cached} fetchedAt={r.fetchedAt} />
-              </div>
-
-              <PositionTrack position={r.percentile1Y} markerClassName={tone.marker} />
-
-              <p className="text-muted-foreground text-[11px]">
-                <span className={cn('font-semibold', tone.text)}>{r.signalText}</span> ·{' '}
-                {r.signalRule}
-              </p>
-            </div>
+              </span>
+            </li>
           )
         })}
-      </div>
+      </ul>
     </>
   )
 }

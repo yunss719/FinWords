@@ -10,7 +10,14 @@ export function splitChangeLabel(label: string): { change: string; period: strin
 
 export function cadenceOf(changeLabel: string): Cadence {
   const { period } = splitChangeLabel(changeLabel)
-  return period === '주간' || period === '월간' ? period : '일간'
+  if (period.startsWith('주간')) return '주간'
+  return period === '월간' || period.endsWith('월 대비') ? '월간' : '일간'
+}
+
+/** 중간 관측이 빠져 직전 값이 아닌 날짜와 비교했을 때만 "9월 대비" 같은 비교 대상을 돌려줍니다. */
+export function skippedComparison(changeLabel: string): string {
+  const { period } = splitChangeLabel(changeLabel)
+  return period.endsWith('대비') ? period.replace(/^주간, /, '') : ''
 }
 
 /** 일간·주간은 "12/19", 월간은 "11월". 올해가 아니면 연도를 붙입니다. */

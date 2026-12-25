@@ -72,7 +72,6 @@ export function ReactionMeters({
                 <IndicatorMeta
                   value={r.formattedValue}
                   changeLabel={r.changeLabel}
-                  indicatorKey={r.indicatorKey}
                   asOfDate={r.asOfDate}
                   cached={r.cached}
                   fetchedAt={r.fetchedAt}

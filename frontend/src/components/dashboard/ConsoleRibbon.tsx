@@ -4,11 +4,19 @@ import type { ReactNode } from 'react'
 export function ConsoleRibbon({
   eyebrow,
   headline,
+  badge,
+  summary,
+  chips = [],
   meta,
   actions,
 }: {
   eyebrow: string
   headline: string
+  /** 제목 옆 상태 배지 */
+  badge?: ReactNode
+  summary?: string
+  /** 근거 칩 */
+  chips?: string[]
   meta?: ReactNode
   actions?: ReactNode
 }) {
@@ -19,9 +27,25 @@ export function ConsoleRibbon({
           <span className="size-2.5 shrink-0 rounded-full bg-sky-400 shadow-[0_0_0_3px_rgba(56,189,248,0.25),0_0_10px_#38bdf8]" />
           <span className="text-xs font-semibold text-blue-200">{eyebrow}</span>
         </div>
-        <h2 className="text-base font-bold tracking-tight text-white tabular-nums sm:text-lg">
-          {headline}
-        </h2>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <h2 className="text-base font-bold tracking-tight text-white tabular-nums sm:text-lg">
+            {headline}
+          </h2>
+          {badge}
+        </div>
+        {summary && <p className="text-[13px] text-blue-50 tabular-nums">{summary}</p>}
+        {chips.length > 0 && (
+          <ul aria-label="핵심 근거" className="my-1 flex flex-wrap gap-1.5">
+            {chips.map((chip) => (
+              <li
+                key={chip}
+                className="rounded-md border border-blue-300/30 bg-white/10 px-2 py-0.5 text-xs text-blue-50 tabular-nums"
+              >
+                {chip}
+              </li>
+            ))}
+          </ul>
+        )}
         {meta && <div className="text-xs text-blue-100 tabular-nums">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

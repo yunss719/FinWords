@@ -1,21 +1,8 @@
 import { HelpCircle } from 'lucide-react'
-import { AsOfDate, CachedBadge, ChangeValue } from '@/components/dashboard/IndicatorMeta'
+import { AsOfDate, badgeVariant, CachedBadge, ChangeValue } from '@/components/dashboard/IndicatorMeta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import type { IndicatorHelp, IndicatorSnapshot, SignalLevel } from '@/types/macro'
-
-function badgeVariant(signal: SignalLevel) {
-  switch (signal) {
-    case 'POSITIVE':
-      return 'positive' as const
-    case 'WARNING':
-      return 'warning' as const
-    case 'RISK':
-      return 'risk' as const
-    default:
-      return 'secondary' as const
-  }
-}
+import type { IndicatorHelp, IndicatorSnapshot } from '@/types/macro'
 
 interface GlobalIndicesCardProps {
   title: string
@@ -43,7 +30,7 @@ export function GlobalIndicesCard({
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="text-muted-foreground border-b text-left text-xs">
-                <th className="py-2 pr-3 font-medium">지표</th>
+                <th className="min-w-[140px] py-2 pr-3 font-medium">지표</th>
                 <th className="py-2 px-3 font-medium whitespace-nowrap">역할</th>
                 <th className="py-2 px-3 text-right font-medium whitespace-nowrap">현재값</th>
                 <th className="py-2 px-3 text-right font-medium whitespace-nowrap">1일 변화</th>
@@ -62,7 +49,7 @@ export function GlobalIndicesCard({
                   onClick={() => onSelect?.(item.key)}
                   className="hover:bg-accent/60 cursor-pointer border-b last:border-none transition-colors"
                 >
-                  <td className="py-2.5 pr-3">
+                  <td className="min-w-[140px] py-2.5 pr-3">
                     <div className="flex items-center gap-1 font-medium">
                       <span>{item.label}</span>
                       {item.help && onOpenHelp && (
@@ -90,13 +77,13 @@ export function GlobalIndicesCard({
                   <td className="py-2.5 px-3 text-right text-xs whitespace-nowrap">
                     {!item.demo && (
                       <>
-                        <ChangeValue changeLabel={item.changeLabel} indicatorKey={item.key} />
+                        <ChangeValue changeLabel={item.changeLabel} />
                         <AsOfDate date={item.asOfDate} className="block text-[11px]" />
                         <CachedBadge cached={item.cached} fetchedAt={item.updatedAt} className="mt-0.5" />
                       </>
                     )}
                   </td>
-                  <td className="py-2.5 pl-3 text-right">
+                  <td className="py-2.5 pl-3 text-right whitespace-nowrap">
                     {!item.demo && (
                       <Badge variant={badgeVariant(item.signal)}>{item.signalText}</Badge>
                     )}

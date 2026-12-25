@@ -91,18 +91,14 @@ export function CurrentThemePanel({
     () => Object.fromEntries(simulator.drivers.map((d) => [d.id, d.effectiveShock])),
     [simulator]
   )
-  const dailyShocks = useMemo(
-    () => Object.fromEntries(simulator.drivers.map((d) => [d.id, d.dailyShock])),
-    [simulator]
-  )
   return (
     <ThemeImpactPanel
       title="섹터 · 테마: 최근 변화가 주는 영향"
       sub="예상 방향과 실제 1D 등락 비교"
-      description="지금 수준이 아니라 직전 대비 변화로 계산합니다. 실제 1D와의 일치 여부는 일간 원인만으로 판정합니다."
+      description="주가 전망이 아닌 거시 여건 민감도 점수입니다. 지표의 최근 변화로 계산하며, 실제 1D와는 ETF와 날짜가 같은 일간 원인만으로 비교합니다."
       simulator={simulator}
       shocks={shocks}
-      dailyShocks={dailyShocks}
+      live
       onOpenHelp={onOpenHelp}
       onSelectChartKey={onSelectChartKey}
     >

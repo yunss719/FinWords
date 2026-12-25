@@ -1,23 +1,10 @@
 import { HelpCircle } from 'lucide-react'
-import { AsOfDate, CachedBadge, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
+import { AsOfDate, badgeVariant, CachedBadge, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cadenceOf } from '@/lib/asOf'
 import { cn } from '@/lib/utils'
-import type { IndicatorHelp, IndicatorSnapshot, SignalLevel } from '@/types/macro'
-
-function badgeVariant(signal: SignalLevel) {
-  switch (signal) {
-    case 'POSITIVE':
-      return 'positive' as const
-    case 'WARNING':
-      return 'warning' as const
-    case 'RISK':
-      return 'risk' as const
-    default:
-      return 'secondary' as const
-  }
-}
+import type { IndicatorHelp, IndicatorSnapshot } from '@/types/macro'
 
 /** CNN 지수는 현재 점수만 제공되어 추세 차트가 없습니다. */
 const hasChart = (item: IndicatorSnapshot) => item.key !== 'CNN_FG'
@@ -34,7 +21,7 @@ export function AuxiliaryIndicatorsCard({ items, selectedKey, onSelect, onOpenHe
     <Card>
       <CardHeader>
         <CardTitle className="text-base">보조 지표</CardTitle>
-        <CardDescription>핵심 지표의 배경을 확인하는 금리 · 심리 · 변동성 · 고용 · 관세 지표</CardDescription>
+        <CardDescription>핵심 묶음에 넣지 않은 심리 · 정책 불확실성 지표</CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-x-6 gap-y-1 lg:grid-cols-2">
         {items.map((item) => (
@@ -81,7 +68,7 @@ export function AuxiliaryIndicatorsCard({ items, selectedKey, onSelect, onOpenHe
                   <div className="text-right">
                     <div className="text-sm font-bold tabular-nums">{item.formattedValue}</div>
                     <div className="flex flex-wrap items-center justify-end gap-1 text-[11px]">
-                      <ChangeValue changeLabel={item.changeLabel} indicatorKey={item.key} />
+                      <ChangeValue changeLabel={item.changeLabel} />
                       {item.asOfDate !== undefined && <Dot />}
                       <AsOfDate date={item.asOfDate} cadence={cadenceOf(item.changeLabel)} />
                       <CachedBadge cached={item.cached} fetchedAt={item.updatedAt} />

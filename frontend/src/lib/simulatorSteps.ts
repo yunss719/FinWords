@@ -57,7 +57,7 @@ export const STEP_SCALES: Record<string, StepScale> = {
   OIL_SUPPLY: {
     id: 'OIL_SUPPLY',
     label: '에너지 · 유가',
-    basis: 'WTI',
+    basis: '브렌트유',
     step: 5,
     fullScale: 30,
     majorEvery: 10,

@@ -7,14 +7,14 @@ import {
   ribbonActionPrimary,
 } from '@/components/dashboard/ConsoleRibbon'
 import { GlobalIndicesCard } from '@/components/dashboard/GlobalIndicesCard'
-import { IndicatorCard } from '@/components/dashboard/IndicatorCard'
+import { GROUPED_KEYS, IndicatorGroups } from '@/components/dashboard/IndicatorGroups'
+import { badgeVariant } from '@/components/dashboard/IndicatorMeta'
+import { MarketStrip } from '@/components/dashboard/MarketStrip'
 import { ReactionStatusList } from '@/components/dashboard/ReactionStatusList'
-import { RegimeBanner } from '@/components/dashboard/RegimeBanner'
-import { SectionTitle } from '@/components/dashboard/SectionTitle'
 import { CurrentThemePanel } from '@/components/dashboard/CurrentThemePanel'
 import { TrendChartCard } from '@/components/dashboard/TrendChartCard'
+import { Badge } from '@/components/ui/badge'
 import { formatAsOfSummary, summarizeAsOf } from '@/lib/asOf'
-import { FACTOR_LABELS } from '@/lib/macroEngine'
 import { cn } from '@/lib/utils'
 import { ROUTE_HREF } from '@/lib/useRoute'
 import type { HistoryResponse, IndicatorHelp, MarketOverviewResponse } from '@/types/macro'
@@ -30,15 +30,8 @@ interface RegimePageProps {
   onOpenHelp: (help: IndicatorHelp) => void
 }
 
-function buildHeadline({ regime, simulator }: MarketOverviewResponse): string {
-  const burdens = (simulator?.reactions ?? [])
-    .filter((r) => r.signal === 'RISK' || r.signal === 'WARNING')
-    .sort((a, b) => Number(b.signal === 'RISK') - Number(a.signal === 'RISK'))
-    .map((r) => FACTOR_LABELS[r.id] ?? r.label)
-  return `${regime.title} — ${
-    burdens.length ? `${burdens.join('·')} 부담 구간` : '위험 기준을 넘은 축이 없습니다'
-  }`
-}
+/** 첫 화면 시장 스냅샷에 나오는 순서 */
+const STRIP_KEYS = ['^GSPC', '^IXIC', '^SOX', '^KS11', 'KRW=X', '^VIX']
 
 export function RegimePage({
   overview,
@@ -59,12 +52,30 @@ export function RegimePage({
     chartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
 
+  const { regime } = overview
+  const indicators = [...overview.coreIndicators, ...overview.auxiliaryIndicators]
+  const all = [...indicators, ...overview.globalIndices, ...overview.macroFxCommodities]
+  const strip = STRIP_KEYS.flatMap((key) => all.find((i) => i.key === key) ?? [])
+  const auxiliary = indicators.filter(
+    (i) => !GROUPED_KEYS.has(i.key) && !STRIP_KEYS.includes(i.key)
+  )
+
   return (
     <>
       <section className="overflow-hidden rounded-xl border shadow-sm">
         <ConsoleRibbon
           eyebrow="현재 국면 · 최신 지표 기준"
-          headline={buildHeadline(overview)}
+          headline={regime.title}
+          badge={
+            <Badge
+              variant={badgeVariant(regime.tone)}
+              title="수집된 지표의 스트레스를 가중 평균한 값 (0 평온 ~ 100 위험)"
+            >
+              스트레스 {regime.riskScore}/100
+            </Badge>
+          }
+          summary={regime.summary}
+          chips={regime.keyDrivers}
           meta={formatAsOfSummary(summarizeAsOf(overview))}
           actions={
             <a href={ROUTE_HREF.simulator} className={cn(ribbonAction, ribbonActionPrimary)}>
@@ -75,25 +86,27 @@ export function RegimePage({
         />
       </section>
 
-      {/* 윗줄은 매일 바뀌는 시장 지표 4개, 아랫줄은 월간 실물 지표 3개 */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-12">
-        {overview.coreIndicators.map((item, i) => (
-          <IndicatorCard
-            key={item.key}
-            className={i < 4 ? 'lg:col-span-3' : 'lg:col-span-4'}
-            item={item}
-            selected={selectedKey === item.key}
-            onSelect={selectAndReveal}
-            onOpenHelp={onOpenHelp}
-          />
-        ))}
-      </section>
+      <MarketStrip items={strip} selectedKey={selectedKey} onSelect={selectAndReveal} />
 
-      <RegimeBanner regime={overview.regime} />
+      <IndicatorGroups
+        items={indicators}
+        selectedKey={selectedKey}
+        onSelect={selectAndReveal}
+        onOpenHelp={onOpenHelp}
+      />
+
+      <div ref={chartRef} className="min-w-0 scroll-my-4">
+        <TrendChartCard
+          history={history}
+          loading={historyLoading}
+          range={range}
+          onRangeChange={onRangeChange}
+        />
+      </div>
 
       {simulator && (
         <>
-          <section className="bg-card flex flex-col gap-4 rounded-xl border p-4 shadow-xs">
+          <section className="bg-card flex flex-col gap-3 rounded-xl border p-4 shadow-xs">
             <ReactionStatusList
               reactions={simulator.reactions}
               onOpenHelp={onOpenHelp}
@@ -108,25 +121,6 @@ export function RegimePage({
           />
         </>
       )}
-
-      <section className="flex flex-col gap-4">
-        <div ref={chartRef} className="min-w-0 scroll-my-4">
-          <TrendChartCard
-            history={history}
-            loading={historyLoading}
-            range={range}
-            onRangeChange={onRangeChange}
-          />
-        </div>
-        <div className="min-w-0">
-          <AuxiliaryIndicatorsCard
-            items={overview.auxiliaryIndicators}
-            selectedKey={selectedKey}
-            onSelect={selectAndReveal}
-            onOpenHelp={onOpenHelp}
-          />
-        </div>
-      </section>
 
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <GlobalIndicesCard
@@ -144,6 +138,13 @@ export function RegimePage({
           onOpenHelp={onOpenHelp}
         />
       </section>
+
+      <AuxiliaryIndicatorsCard
+        items={auxiliary}
+        selectedKey={selectedKey}
+        onSelect={selectAndReveal}
+        onOpenHelp={onOpenHelp}
+      />
     </>
   )
 }
