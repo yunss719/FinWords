@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.finwords.macro.client.CnnFearGreedClient;
@@ -15,7 +17,9 @@ import com.finwords.macro.client.YahooFinanceClient;
 import com.finwords.macro.model.IndicatorPoint;
 import com.finwords.macro.model.IndicatorSnapshot;
 import com.finwords.macro.model.MarketOverviewResponse;
+import com.finwords.macro.model.RegimeAssessment;
 import com.finwords.macro.model.SimulatorFactor;
+import com.finwords.macro.model.ThemeImpactItem;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -111,7 +115,8 @@ class MacroDataServiceTest {
         quote("^KS11", 2500, 2505);      // MA20 대비 +0.1% -> 보합
         quote("KRW=X", 1390, 1400);      // 1400 이상 -> 고환율
         quote("CNY=X", 7.20, 7.25);      // 7.25 이상 -> 관세 주의
-        quote("CL=F", 84.5, 84.5);       // 85 미만, 보합
+        quote("BZ=F", 89.5, 89.5);       // 90 미만, 보합
+        quote("GC=F", 3500, 3700);       // MA20 대비 +2.8% -> 상승
         quote("JPY=X", 150, 152);        // MA20 대비 +0.66% -> 상승
         quote("RSP", 180, 174);          // RSP/SPY 하락
         quote("SPY", 600, 600);
@@ -120,19 +125,159 @@ class MacroDataServiceTest {
         assertThat(overview.globalIndices()).extracting(IndicatorSnapshot::role)
                 .containsExactly("추세", "성장주", "수출·환율", "경기민감");
         assertThat(overview.macroFxCommodities()).extracting(IndicatorSnapshot::role)
-                .containsExactly("환율", "캐리 관찰", "관세 민감", "물가 선행", "대형주 대비", "경기 vs 안전");
+                .containsExactly("환율", "캐리 관찰", "관세 민감", "물가 선행", "안전자산", "대형주 대비", "경기 vs 안전");
         assertThat(overview.globalIndices().subList(0, 3)).extracting(IndicatorSnapshot::signalText)
                 .containsExactly("상승", "하락", "보합");
-        assertThat(overview.macroFxCommodities().subList(0, 5)).extracting(IndicatorSnapshot::signalText)
-                .containsExactly("고환율", "상승", "관세 주의", "보합", "하락");
+        assertThat(overview.macroFxCommodities().subList(0, 6)).extracting(IndicatorSnapshot::signalText)
+                .containsExactly("고환율", "상승", "관세 주의", "보합", "상승", "하락");
+        // 색은 임계값을 넘은 위험 신호에만 쓰고, 단순 방향은 중립입니다.
+        assertThat(overview.globalIndices()).extracting(IndicatorSnapshot::signal).containsOnly("NEUTRAL");
+        assertThat(overview.macroFxCommodities().subList(0, 6)).extracting(IndicatorSnapshot::signal)
+                .containsExactly("WARNING", "NEUTRAL", "WARNING", "NEUTRAL", "NEUTRAL", "NEUTRAL");
         assertThat(overview.coreIndicators()).allSatisfy(i -> assertThat(i.role()).isNull());
 
         quote("KRW=X", 1399, 1399);
         quote("CNY=X", 7.24, 7.24);
-        quote("CL=F", 84, 85);
-        assertThat(service.refreshAll(true).macroFxCommodities().subList(0, 4))
-                .extracting(IndicatorSnapshot::signalText)
-                .containsExactly("보합", "상승", "보합", "주의");
+        quote("BZ=F", 89, 90);
+        List<IndicatorSnapshot> next = service.refreshAll(true).macroFxCommodities().subList(0, 4);
+        assertThat(next).extracting(IndicatorSnapshot::signalText).containsExactly("보합", "상승", "보합", "주의");
+        assertThat(next).extracting(IndicatorSnapshot::signal)
+                .containsExactly("NEUTRAL", "NEUTRAL", "NEUTRAL", "WARNING");
+    }
+
+    @Test
+    void changeLabelsShowTheRealBaseWhenObservationsAreMissing() {
+        when(yahoo.fetchChart(eq("^KS11"), anyString())).thenReturn(List.of(
+                new IndicatorPoint("2026-12-22", 5000), new IndicatorPoint("2026-12-24", 5050)));
+        when(yahoo.fetchChart(eq("BZ=F"), anyString())).thenReturn(List.of(
+                new IndicatorPoint("2026-12-22", 80), new IndicatorPoint("2026-12-24", 88)));
+        when(yahoo.fetchChart(eq("XLK"), anyString())).thenReturn(List.of(
+                new IndicatorPoint("2026-12-22", 100), new IndicatorPoint("2026-12-24", 101)));
+        quote("^GSPC", 6000, 6060);
+        when(fred.fetchSeries(eq("UNRATE"), any())).thenReturn(List.of(
+                new IndicatorPoint("2026-09-01", 4.2), new IndicatorPoint("2026-11-01", 4.0)));
+        MarketOverviewResponse overview = service.refreshAll(true);
+
+        assertThat(find(overview.globalIndices(), "^KS11").changeLabel()).isEqualTo("+1.00% (12/22 대비)");
+        assertThat(find(overview.globalIndices(), "^GSPC").changeLabel()).isEqualTo("+1.00% (1D)");
+        assertThat(find(overview.coreIndicators(), "UNRATE").changeLabel()).isEqualTo("-0.20%p (9월 대비)");
+        assertThat(overview.simulator().drivers()).filteredOn(d -> d.id().equals("OIL_SUPPLY"))
+                .extracting(SimulatorFactor::changeLabel).containsExactly("+10.00% (12/22 대비)");
+        assertThat(overview.simulator().themes()).filteredOn(t -> t.ticker().equals("XLK"))
+                .extracting(ThemeImpactItem::changePeriod).containsExactly("12/22 대비");
+    }
+
+    @Test
+    void historyRangesFollowTheCalendar() {
+        LocalDate last = LocalDate.of(2026, 12, 18);
+        List<IndicatorPoint> weekly = new ArrayList<>();
+        for (int i = 52; i >= 0; i--) {
+            weekly.add(new IndicatorPoint(last.minusWeeks(i).toString(), i));
+        }
+        when(fred.fetchSeries(eq("NFCI"), any())).thenReturn(weekly);
+        when(fred.fetchSeries(eq("UNRATE"), any())).thenReturn(monthly(28, i -> 4.0)); // ~ 2026-11
+        when(fred.fetchSeries(eq("PAYEMS"), any())).thenReturn(monthly(28, i -> i * 100.0).stream()
+                .filter(p -> !p.date().equals("2026-10-01")).toList());
+        service.refreshAll(true);
+
+        assertThat(dates("NFCI", "1M")).hasSize(5).first().isEqualTo("2026-11-20");
+        assertThat(dates("NFCI", "3M")).first().isEqualTo("2026-09-18");
+        assertThat(dates("NFCI", "6M")).first().isEqualTo("2026-06-19");
+        assertThat(dates("NFCI", "1Y")).first().isEqualTo("2025-12-19");
+        assertThat(dates("UNRATE", "3M"))
+                .containsExactly("2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01");
+        assertThat(dates("PAYEMS", "1M")).containsExactly("2026-09-01", "2026-11-01"); // 최소 두 점
+        assertThat(dates("UNKNOWN", "1M")).isEmpty();
+    }
+
+    @Test
+    void themeEtfsAreFetchedForOneYear() {
+        service.refreshAll(true);
+        verify(yahoo).fetchChart("XLK", "1y");
+        verify(yahoo).fetchChart("466920.KS", "1y");
+        verify(yahoo, never()).fetchChart(anyString(), eq("3mo"));
+    }
+
+    @Test
+    void samplesNeverReachTheRegime() {
+        assertThat(service.refreshAll(true).regime().code()).isEqualTo("INSUFFICIENT_DATA");
+
+        fredValue("DFII10", 1.5);
+        fredValue("BAMLH0A0HYM2", 3.0);
+        fredValue("NFCI", -0.5);
+        fredValue("EPUTRADE", 100);
+        fredValue("T10Y2Y", 0.5);
+        when(fred.fetchSeries(eq("PCEPILFE"), any())).thenReturn(monthly(28, i -> 100 * Math.pow(1.0018, i)));
+        quote("^VIX", 14, 14);
+        RegimeAssessment regime = service.refreshAll(true).regime();
+
+        assertThat(regime.code()).isEqualTo("GOLDILOCKS");
+        assertThat(regime.keyDrivers()).last().asString()
+                .startsWith("일부 지표 미수집으로 판정에서 제외 (").contains("CNN 공포·탐욕", "브렌트유", "비농업 고용")
+                .doesNotContain("근원 PCE", "VIX");
+    }
+
+    @Test
+    void brentIsTheOnlyOilPrice() {
+        quote("BZ=F", 88, 92);
+        MarketOverviewResponse overview = service.refreshAll(true);
+
+        verify(yahoo, never()).fetchChart(eq("CL=F"), anyString());
+        SimulatorFactor oil = overview.simulator().drivers().stream()
+                .filter(d -> d.id().equals("OIL_SUPPLY")).findFirst().orElseThrow();
+        assertThat(oil.indicatorKey()).isEqualTo("BZ=F");
+        assertThat(oil.label()).contains("브렌트유");
+        assertThat(oil.components().get(0).indicatorKey()).isEqualTo("BZ=F");
+        assertThat(find(overview.coreIndicators(), "BZ=F").changeLabel())
+                .isEqualTo(find(overview.macroFxCommodities(), "BZ=F").changeLabel()).isEqualTo(oil.changeLabel());
+    }
+
+    @Test
+    void newRateAndVolatilityIndicators() {
+        fredValue("DGS2", 4.85);
+        fredValue("DFEDTARU", 4.25);
+        quote("^MOVE", 95, 104);
+        quote("GC=F", 3600, 3640);
+        MarketOverviewResponse overview = service.refreshAll(true);
+
+        IndicatorSnapshot dgs2 = find(overview.auxiliaryIndicators(), "DGS2");
+        assertThat(dgs2.demo()).isFalse();
+        assertThat(dgs2.signal()).isEqualTo("NEUTRAL");
+        assertThat(dgs2.signalText()).isEqualTo("인상 기대");
+        assertThat(dgs2.description()).startsWith("기준금리 상단보다 +60bp");
+        assertThat(dgs2.detail().formattedValue()).isEqualTo("4.25%");
+        assertThat(find(overview.auxiliaryIndicators(), "^MOVE").signal()).isEqualTo("WARNING");
+        assertThat(find(overview.macroFxCommodities(), "GC=F").formattedValue()).isEqualTo("$3,640");
+        verify(yahoo).fetchChart("GC=F", "1y"); // 구리/금 비율과 같은 자료를 한 번만 받습니다.
+        verify(yahoo).fetchChart("^MOVE", "1y");
+    }
+
+    @Test
+    void marketSummaryComesFromTheSameHistory() {
+        List<IndicatorPoint> prices = new ArrayList<>();
+        double[] closes = {120, 100, 101, 102, 103, 104, 105};
+        for (int i = 0; i < closes.length; i++) {
+            prices.add(new IndicatorPoint(LocalDate.of(2026, 12, 14).plusDays(i).toString(), closes[i]));
+        }
+        when(yahoo.fetchChart(eq("^GSPC"), anyString())).thenReturn(prices);
+        MarketOverviewResponse overview = service.refreshAll(true);
+
+        IndicatorSnapshot sp500 = find(overview.globalIndices(), "^GSPC");
+        assertThat(sp500.change5DPct()).isEqualTo(5.0);
+        assertThat(sp500.fromHigh1YPct()).isEqualTo(-12.5);
+        assertThat(sp500.role()).isEqualTo("추세");
+        assertThat(find(overview.globalIndices(), "^IXIC").change5DPct()).isNull(); // 샘플
+        assertThat(find(overview.auxiliaryIndicators(), "DGS10").fromHigh1YPct()).isNull(); // 금리
+        verify(yahoo).fetchChart("^GSPC", "1y");
+    }
+
+    private void fredValue(String id, double value) {
+        when(fred.fetchSeries(eq(id), any())).thenReturn(List.of(
+                new IndicatorPoint("2026-12-21", value), new IndicatorPoint("2026-12-22", value)));
+    }
+
+    private List<String> dates(String key, String range) {
+        return service.getHistory(key, range).points().stream().map(IndicatorPoint::date).toList();
     }
 
     private void quote(String symbol, double previous, double last) {

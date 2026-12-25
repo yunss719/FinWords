@@ -80,4 +80,23 @@ class SeriesMathTest {
         }
         return points;
     }
+
+    @Test
+    void comparisonPeriodNamesTheRealBaseWhenObservationsAreMissing() {
+        assertThat(period("1D", "2026-12-22", "2026-12-23")).isEqualTo("1D");
+        assertThat(period("1D", "2026-12-18", "2026-12-21")).isEqualTo("1D");       // 주말
+        assertThat(period("1D", "2026-12-24", "2026-12-28")).isEqualTo("1D");       // 성탄절 연휴
+        assertThat(period("1D", "2026-12-22", "2026-12-24")).isEqualTo("12/22 대비"); // 수요일 누락
+        assertThat(period("1D", "2026-12-17", "2026-12-22")).isEqualTo("12/17 대비");
+        assertThat(period("월간", "2026-10-01", "2026-11-01")).isEqualTo("월간");
+        assertThat(period("월간", "2026-09-01", "2026-11-01")).isEqualTo("9월 대비");
+        assertThat(period("월간", "2025-12-01", "2026-01-01")).isEqualTo("월간");
+        assertThat(period("주간", "2026-12-05", "2026-12-12")).isEqualTo("주간");
+        assertThat(period("주간", "2026-11-28", "2026-12-12")).isEqualTo("주간, 11/28 대비");
+    }
+
+    private static String period(String cadence, String previous, String last) {
+        return SeriesMath.comparisonPeriod(
+                List.of(new IndicatorPoint(previous, 1), new IndicatorPoint(last, 2)), cadence);
+    }
 }

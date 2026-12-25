@@ -21,5 +21,7 @@ public record IndicatorSnapshot(
         String asOfDate, // 마지막 관측일 (yyyy-MM-dd), 샘플 데이터면 null
         boolean cached,  // 이번 호출 실패/차단으로 직전 정상 캐시를 유지 중인지 여부
         IndicatorDetail detail, // 함께 보여 줄 보조 값, 없으면 null
-        String role // 지수·환율 테이블에 표시할 지표의 고정 성격 태그, 해당 없으면 null
+        String role, // 지수·환율 테이블에 표시할 지표의 고정 성격 태그, 해당 없으면 null
+        Double change5DPct,  // 5거래일 전 대비 변화율(%). 가격 지표가 아니거나 샘플이면 null
+        Double fromHigh1YPct // 최근 1년 최고 종가 대비(%, 0 이하). 가격 지표가 아니거나 샘플이면 null
 ) {}

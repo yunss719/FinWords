@@ -25,6 +25,14 @@ final class MacroThresholds {
     static final double HY_SPREAD_CRISIS = 4.5;
     static final double VIX_CAUTION = 18;
     static final double VIX_FEAR = 25;
+    /** MOVE 절대 기준: 100 이상은 국채 시장 불안, 120 이상은 2022~2023년 긴축 충격기 수준입니다. */
+    static final double MOVE_CAUTION = 100;
+    static final double MOVE_FEAR = 120;
+    static final double CORE_PCE_HIGH = 3.0;
+    static final double CPI_HIGH = 3.2;
+    static final double BRENT_HIGH = 90;
+    /** 최근 1년 최저 실업률 대비 상승폭(%p). 부동소수점 오차만큼 여유를 둡니다. */
+    static final double UNEMPLOYMENT_RISE_RISK = 0.5 - 1e-9;
 
     static final int TRADE_UNCERTAINTY_YEARS = 10;
 
@@ -77,6 +85,28 @@ final class MacroThresholds {
                 : new Signal("POSITIVE", "안정", rule);
     }
 
+    static Signal move(double v) {
+        String rule = "100 미만 안정 · 120 이상 위험";
+        if (v >= MOVE_FEAR) {
+            return new Signal("RISK", "위험", rule);
+        }
+        return v >= MOVE_CAUTION
+                ? new Signal("WARNING", "주의", rule)
+                : new Signal("POSITIVE", "안정", rule);
+    }
+
+    /**
+     * 2년물과 기준금리 상단의 차이(%p)로 본 시장의 정책 기대. 방향일 뿐 위험 신호가 아니라 색은 중립입니다. 0.25%p는
+     * 통상적인 한 번의 조정 폭입니다.
+     */
+    static Signal policyExpectation(double gap) {
+        String rule = "기준금리 상단과 0.25%p 이상 차이 나면 인상·인하 기대";
+        if (Math.abs(gap) < 0.25 - 1e-9) {
+            return new Signal("NEUTRAL", "동결 기대", rule);
+        }
+        return new Signal("NEUTRAL", gap > 0 ? "인상 기대" : "인하 기대", rule);
+    }
+
     static Signal dollarIndex(double v) {
         String rule = "106 이상이면 주의 (강달러 부담)";
         return v >= 106 ? new Signal("WARNING", "주의", rule) : new Signal("NEUTRAL", "보통", rule);
@@ -90,15 +120,14 @@ final class MacroThresholds {
         return new Signal("NEUTRAL", "보통", rule);
     }
 
-    /** WTI 주의 기준 85달러에 통상적인 브렌트 프리미엄(약 5달러)을 더한 값입니다. */
     static Signal brent(double v) {
         String rule = "90달러 이상이면 주의 (물가 부담)";
-        return v >= 90 ? new Signal("WARNING", "주의", rule) : new Signal("NEUTRAL", "보통", rule);
+        return v >= BRENT_HIGH ? new Signal("WARNING", "주의", rule) : new Signal("NEUTRAL", "보통", rule);
     }
 
     static Signal corePce(double yoy) {
         String rule = "연준 목표 2% · 2.3% 이하 안정 · 3% 이상 주의";
-        if (yoy >= 3.0) {
+        if (yoy >= CORE_PCE_HIGH) {
             return new Signal("WARNING", "주의", rule);
         }
         return yoy > 2.3
@@ -112,7 +141,7 @@ final class MacroThresholds {
      */
     static Signal employment(double riseFromLow, double payroll3m) {
         String rule = "실업률이 1년 최저보다 0.5%p 이상 오르면 위험 · 고용 감소 시 주의";
-        if (riseFromLow >= 0.5 - 1e-9) {
+        if (riseFromLow >= UNEMPLOYMENT_RISE_RISK) {
             return new Signal("RISK", "위험", rule);
         }
         if (payroll3m < 0) {

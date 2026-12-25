@@ -10,6 +10,7 @@ public record ThemeImpactItem(
         String formattedPrice,
         double change1DPct,
         String change1DLabel,
+        String changePeriod,    // 비교 기간. 정상이면 "1D", 중간 거래일이 빠졌으면 "12/22 대비"
         double ma20GapPct,
         Map<String, Double> weights, // driverId or reactionId -> sensitivity (-1.0 ~ +1.0)
         IndicatorHelp help,

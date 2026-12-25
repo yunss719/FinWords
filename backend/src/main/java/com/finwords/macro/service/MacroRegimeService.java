@@ -2,115 +2,228 @@ package com.finwords.macro.service;
 
 import com.finwords.macro.model.RegimeAssessment;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
+/**
+ * 거시 지표를 스트레스 점수(0~100)와 4국면으로 요약합니다.
+ *
+ * <p>점수는 지표마다 '평온' 값을 0, '스트레스' 값을 1로 놓고 직선으로 환산한 뒤, 실제로 수집된 지표의 비중으로만 가중
+ * 평균한 값입니다. 기준값은 {@link MacroThresholds}의 주의·위험 경계가 0.4~0.75 부근에 오도록 잡고 2025-12 ~ 2026-12
+ * 실제 자료로 확인했습니다.
+ */
 @Service
 public class MacroRegimeService {
 
-    public RegimeAssessment assess(
-            double realYield10Y,
-            double hySpread,
-            double nfci,
-            double eputrade,
-            MacroThresholds.TradeBands tradeBands,
-            double vix,
-            double fearGreed,
-            double termSpread10Y2Y
-    ) {
-        int riskScore = 30;
-        List<String> drivers = new ArrayList<>();
+    /** 이 점수부터는 개별 경고와 무관하게 위험 회피 국면으로 봅니다. */
+    static final double HIGH_STRESS = 65;
 
-        MacroThresholds.Signal credit = MacroThresholds.hySpread(hySpread);
-        MacroThresholds.Signal volatility = MacroThresholds.vix(vix);
-        boolean realYieldBurden = MacroThresholds.realYield(realYield10Y).isBurden();
-        boolean tradeTension = MacroThresholds.tradeUncertainty(eputrade, tradeBands).isBurden();
+    /** '안정 · 성장'으로 볼 수 있는 최대 점수 */
+    static final double LOW_STRESS = 35;
 
-        if (credit.isRisk()) {
-            riskScore += 28;
-            drivers.add("하이일드 스프레드 4.5% 이상(신용 위험)");
-        } else if (credit.isBurden()) {
-            riskScore += 14;
-            drivers.add("하이일드 스프레드 3.8% 이상(신용 주의)");
-        } else {
-            riskScore -= 8;
-            drivers.add("신용스프레드 안정적(시스템 위기 신호 낮음)");
+    /** 관세 부담은 발표 후 한 반감기(30일) 이내의 자료일 때만 국면 규칙에 씁니다. */
+    private static final double FRESH_TRADE_WEIGHT = 0.5;
+
+    private static final String TRADE_BURDEN = "관세";
+
+    enum Factor {
+        REAL_YIELD("실질금리", "%.2f%%", 14, 1.0, 3.0),
+        CREDIT("하이일드 스프레드", "%.2f%%", 16, 3.0, 5.0),
+        FINANCIAL_CONDITIONS("금융여건 NFCI", "%+.2f", 10, -0.6, 0.2),
+        VIX("VIX", "%.1f", 12, 14, 30),
+        BOND_VOLATILITY("채권 변동성 MOVE", "%.0f", 8, 70, 140),
+        CORE_PCE("근원 PCE", "%.1f%%", 10, 2.0, 4.0),
+        CPI("CPI", "%.1f%%", 6, 2.0, 4.5),
+        DOLLAR("달러인덱스", "%.1f", 6, 98, 112),
+        BRENT("브렌트유", "$%.1f", 6, 70, 120),
+        LEADING_INDEX("OECD 선행지수", "%.1f", 5, 100.5, 99.0),
+        /** 최근 1년 최저치보다 오른 폭(%p) */
+        UNEMPLOYMENT_RISE("실업률 1년 저점 대비", "%+.1f%%p", 5, 0.0, 0.7),
+        PAYROLLS("비농업 고용 3개월 평균", "%+.0fK", 4, 150, -100),
+        TERM_SPREAD("장단기 금리차", "%+.2f%%p", 4, 1.0, -0.5),
+        /** 평온·스트레스 값은 고정하지 않고 최근 10년 분포에서 가져옵니다. */
+        TRADE("무역 불확실성", "%,.0f", 6, Double.NaN, Double.NaN),
+        FEAR_GREED("CNN 공포·탐욕", "%.0f", 4, 50, 10);
+
+        final String label;
+        private final String format;
+        private final double weight;
+        private final double calm;
+        private final double stressed;
+
+        Factor(String label, String format, double weight, double calm, double stressed) {
+            this.label = label;
+            this.format = format;
+            this.weight = weight;
+            this.calm = calm;
+            this.stressed = stressed;
         }
 
-        if (MacroThresholds.nfci(nfci).isRisk()) {
-            riskScore += 16;
-            drivers.add("금융여건(NFCI) 빠듯(긴축) 구간 진입");
-        } else {
-            riskScore -= 5;
-            drivers.add("금융여건(NFCI) 여유(완화) 유지");
+        String describe(double value) {
+            return label + " " + String.format(Locale.US, format, value);
+        }
+    }
+
+    /**
+     * @param values 실제로 수집한 값. 미수집(샘플) 지표는 넣지 않거나 null로 둡니다.
+     * @param tradeWeight 무역 불확실성 자료의 감쇠 비중(0~1). 발표 후 오래될수록 작아집니다.
+     */
+    record Inputs(Map<Factor, Double> values, MacroThresholds.TradeBands tradeBands, double tradeWeight) {
+        Double get(Factor factor) {
+            return values.get(factor);
+        }
+    }
+
+    private record Contribution(Factor factor, double value, double points) {}
+
+    public RegimeAssessment assess(Inputs in) {
+        List<Factor> missing = Arrays.stream(Factor.values()).filter(f -> in.get(f) == null).toList();
+        List<Contribution> contributions = contributions(in);
+        if (contributions.isEmpty()) {
+            return new RegimeAssessment("INSUFFICIENT_DATA", "판정 보류",
+                    "국면 판정에 필요한 지표를 아직 수집하지 못했습니다.", "NEUTRAL", 0, List.of(exclusionNote(missing)));
         }
 
-        if (realYieldBurden) {
-            riskScore += 12;
-            drivers.add("실질금리(DFII10) 2% 이상으로 성장주 할인율 부담");
+        double score = contributions.stream().mapToDouble(Contribution::points).sum();
+        int riskScore = (int) Math.round(score);
+        List<String> drivers = new ArrayList<>(contributions.stream()
+                .filter(c -> Math.round(c.points()) > 0)
+                .sorted(Comparator.comparingDouble(Contribution::points).reversed())
+                .limit(4)
+                .map(c -> c.factor().describe(c.value()) + " (+" + Math.round(c.points()) + "점)")
+                .toList());
+        if (!missing.isEmpty()) {
+            drivers.add(exclusionNote(missing));
         }
 
-        if (tradeTension) {
-            riskScore += 12;
-            drivers.add("무역·관세 정책 불확실성(EPUTRADE) 확대");
+        List<String> squeeze = squeezeSignals(in);
+        boolean severe = atLeast(in, Factor.CREDIT, MacroThresholds.HY_SPREAD_CRISIS)
+                || atLeast(in, Factor.FINANCIAL_CONDITIONS, 0.25);
+        if (score >= HIGH_STRESS || severe || squeeze.size() >= 2) {
+            String evidence = squeeze.isEmpty()
+                    ? "여러 지표의 부담이 동시에 높습니다."
+                    : "경색 신호: " + String.join(", ", squeeze) + ".";
+            return new RegimeAssessment("RECESSION_RISK", "위험 회피 · 경계",
+                    evidence + " 방어적 자산 배분과 현금 비중 점검이 필요한 구간입니다.",
+                    "RISK", riskScore, drivers);
         }
 
-        if (volatility.isRisk()) {
-            riskScore += 14;
-            drivers.add("VIX 25 이상 위험 구간으로 단기 변동성 확대");
-        } else if (volatility.isBurden()) {
-            riskScore += 6;
-            drivers.add("VIX 18~25 주의 구간");
+        List<Burden> burdens = burdens(in);
+        if (burdens.size() >= 2) {
+            return new RegimeAssessment("STAGFLATION_WATCH",
+                    burdens.stream().map(Burden::name).collect(Collectors.joining("·")) + " 부담",
+                    "기준을 넘은 부담: " + burdens.stream().map(Burden::evidence).collect(Collectors.joining(", "))
+                            + ". 금리 인하 여력과 자산 가격 상단을 함께 누르는 구간입니다."
+                            + (squeeze.isEmpty() ? " 신용·변동성 경색 신호는 없습니다." : " 경색 신호: " + squeeze.get(0) + "."),
+                    "WARNING", riskScore, drivers);
         }
 
-        if (termSpread10Y2Y < 0) {
-            riskScore += 8;
-            drivers.add("장단기 금리차 역전 지속");
+        // 관세만 높은 때는 금리·물가·신용·변동성이 실제로 안정이므로 국면을 막지 않고 문구로 알립니다.
+        boolean onlyTrade = burdens.stream().allMatch(b -> TRADE_BURDEN.equals(b.name()));
+        if (score <= LOW_STRESS && onlyTrade && squeeze.isEmpty() && stabilityConfirmed(in)) {
+            return new RegimeAssessment("GOLDILOCKS", "안정 · 성장",
+                    "금리·물가·신용·변동성이 모두 안정 범위 안에 있어 위험자산에 우호적인 구간입니다."
+                            + (burdens.isEmpty() ? "" : " 다만 " + burdens.get(0).evidence() + " 수준은 높습니다."),
+                    "POSITIVE", riskScore, drivers);
         }
 
-        riskScore = Math.max(0, Math.min(100, riskScore));
+        String single = Stream.concat(burdens.stream().map(Burden::evidence), squeeze.stream())
+                .collect(Collectors.joining(", "));
+        return new RegimeAssessment("REFLATION", "중립 · 혼조",
+                (single.isEmpty() ? "뚜렷한 위험 신호는 없지만" : "부담 신호가 일부에 그치고(" + single + ")")
+                        + " 지표별 온도 차가 있어 금리 방향과 경기 흐름을 함께 확인해야 합니다.",
+                "NEUTRAL", riskScore, drivers);
+    }
 
-        if (credit.isRisk() || nfci > 0.25) {
-            return new RegimeAssessment(
-                    "RECESSION_RISK",
-                    "위험 회피 · 경계",
-                    "신용스프레드와 금융여건이 동시에 긴축되고 있어 방어적 자산 배분과 현금 비중 점검이 필요한 구간입니다.",
-                    "RISK",
-                    riskScore,
-                    drivers
-            );
+    /** 수집된 지표별 점수. 모두 더하면 0~100의 종합 스트레스가 됩니다. */
+    private static List<Contribution> contributions(Inputs in) {
+        double totalWeight = Arrays.stream(Factor.values())
+                .filter(f -> in.get(f) != null).mapToDouble(f -> weight(f, in)).sum();
+        if (totalWeight <= 0) {
+            return List.of();
         }
+        return Arrays.stream(Factor.values())
+                .filter(f -> in.get(f) != null)
+                .map(f -> new Contribution(f, in.get(f), 100 * weight(f, in) * stress(f, in) / totalWeight))
+                .toList();
+    }
 
-        if (realYieldBurden && tradeTension) {
-            return new RegimeAssessment(
-                    "STAGFLATION_WATCH",
-                    "물가·관세 부담",
-                    "신용시장은 안정적이지만 높은 실질금리와 무역 불확실성이 밸류에이션 상단을 누르는 흐름입니다.",
-                    "WARNING",
-                    riskScore,
-                    drivers
-            );
+    private static double weight(Factor f, Inputs in) {
+        return f == Factor.TRADE ? f.weight * in.tradeWeight() : f.weight;
+    }
+
+    private static double stress(Factor f, Inputs in) {
+        double calm = f == Factor.TRADE ? in.tradeBands().elevated() : f.calm;
+        double stressed = f == Factor.TRADE ? in.tradeBands().alert() * 1.5 : f.stressed;
+        return Math.max(0, Math.min(1, (in.get(f) - calm) / (stressed - calm)));
+    }
+
+    /** 신용·유동성·고용·주식 변동성·채권 변동성 경색 신호. 둘 이상 겹치면 위험 회피 국면입니다. */
+    private static List<String> squeezeSignals(Inputs in) {
+        return Stream.of(
+                signal(in, Factor.CREDIT, MacroThresholds.HY_SPREAD_WIDE),
+                signal(in, Factor.FINANCIAL_CONDITIONS, Math.nextUp(0.0)),
+                signal(in, Factor.UNEMPLOYMENT_RISE, MacroThresholds.UNEMPLOYMENT_RISE_RISK),
+                signal(in, Factor.VIX, MacroThresholds.VIX_FEAR),
+                signal(in, Factor.BOND_VOLATILITY, MacroThresholds.MOVE_CAUTION)
+        ).filter(Objects::nonNull).toList();
+    }
+
+    private record Burden(String name, String evidence) {}
+
+    /** 금리·물가·유가·관세 부담. 둘 이상 겹치면 부담 국면입니다. PCE와 CPI는 같은 물가 하나로 셉니다. */
+    private static List<Burden> burdens(Inputs in) {
+        List<Burden> result = new ArrayList<>();
+        String rate = signal(in, Factor.REAL_YIELD, MacroThresholds.REAL_YIELD_BURDEN);
+        if (rate != null) {
+            result.add(new Burden("고금리", rate));
         }
-
-        // 실질금리가 부담 구간이면 '금리가 안정 범위'라는 '안정 · 성장' 설명과 모순되므로 제외합니다.
-        if (!realYieldBurden && riskScore <= 38 && fearGreed >= 45) {
-            return new RegimeAssessment(
-                    "GOLDILOCKS",
-                    "안정 · 성장",
-                    "금리·신용·변동성이 모두 안정 범위 안에 있어 위험자산 추세가 우호적으로 이어지는 국면입니다.",
-                    "POSITIVE",
-                    riskScore,
-                    drivers
-            );
+        String prices = Stream.of(
+                signal(in, Factor.CORE_PCE, MacroThresholds.CORE_PCE_HIGH),
+                signal(in, Factor.CPI, MacroThresholds.CPI_HIGH)
+        ).filter(Objects::nonNull).collect(Collectors.joining(", "));
+        if (!prices.isEmpty()) {
+            result.add(new Burden("물가", prices));
         }
+        String oil = signal(in, Factor.BRENT, MacroThresholds.BRENT_HIGH);
+        if (oil != null) {
+            result.add(new Burden("고유가", oil));
+        }
+        String trade = signal(in, Factor.TRADE, in.tradeBands().alert());
+        if (trade != null && in.tradeWeight() >= FRESH_TRADE_WEIGHT) {
+            result.add(new Burden(TRADE_BURDEN, trade));
+        }
+        return result;
+    }
 
-        return new RegimeAssessment(
-                "REFLATION",
-                "중립 · 혼조",
-                "극단적 위기 신호는 없으나 지표별 온도 차가 있어 금리 방향성과 실적 추이를 함께 확인해야 합니다.",
-                "NEUTRAL",
-                riskScore,
-                drivers
-        );
+    /** '안정 · 성장'이라고 말하려면 네 축을 실제로 확인했고, 성장 지표가 약해지고 있지 않아야 합니다. */
+    private static boolean stabilityConfirmed(Inputs in) {
+        return in.get(Factor.REAL_YIELD) != null
+                && in.get(Factor.CORE_PCE) != null
+                && in.get(Factor.CREDIT) != null
+                && in.get(Factor.VIX) != null
+                && in.get(Factor.VIX) < MacroThresholds.VIX_CAUTION
+                && (in.get(Factor.PAYROLLS) == null || in.get(Factor.PAYROLLS) >= 0)
+                && (in.get(Factor.LEADING_INDEX) == null || in.get(Factor.LEADING_INDEX) >= 100);
+    }
+
+    private static boolean atLeast(Inputs in, Factor factor, double threshold) {
+        return in.get(factor) != null && in.get(factor) >= threshold;
+    }
+
+    private static String signal(Inputs in, Factor factor, double threshold) {
+        return atLeast(in, factor, threshold) ? factor.describe(in.get(factor)) : null;
+    }
+
+    private static String exclusionNote(List<Factor> missing) {
+        return "일부 지표 미수집으로 판정에서 제외 ("
+                + missing.stream().map(f -> f.label).collect(Collectors.joining(", ")) + ")";
     }
 }

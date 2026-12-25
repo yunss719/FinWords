@@ -27,6 +27,7 @@ public class MacroSimulatorService {
     public record EtfMetric(
             double price,
             double change1DPct,
+            String changePeriod,
             double ma20GapPct,
             boolean demo,
             String asOfDate,
@@ -50,7 +51,7 @@ public class MacroSimulatorService {
     record LiveMacroInputs(
             // Drivers (원인 5축)
             double dgs2, String dgs2Chg, List<ShockComponent> dgs2Shock,
-            double wti, String wtiChg, List<ShockComponent> wtiShock,
+            double brent, String brentChg, List<ShockComponent> brentShock,
             double eputrade, String epuChg, List<ShockComponent> tariffShock,
             double icsaK, String icsaChg, List<ShockComponent> laborShock,
             double vix, String vixChg, List<ShockComponent> fearShock,
@@ -69,7 +70,7 @@ public class MacroSimulatorService {
             Function<String, FetchMeta> metaLookup
     ) {
         FetchMeta mDgs2 = metaLookup.apply("DGS2");
-        FetchMeta mWti = metaLookup.apply("CL=F");
+        FetchMeta mBrent = metaLookup.apply("BZ=F");
         FetchMeta mEpu = metaLookup.apply("EPUTRADE");
         FetchMeta mIcsa = metaLookup.apply("ICSA");
         FetchMeta mVix = metaLookup.apply("^VIX");
@@ -91,18 +92,18 @@ public class MacroSimulatorService {
                 ),
                 new SimulatorFactor(
                         "OIL_SUPPLY",
-                        "에너지 · 유가 충격 (WTI)",
-                        "CL=F",
-                        String.format(Locale.US, "$%.1f", in.wti()),
-                        in.wtiChg(),
-                        totalScore(in.wtiShock(), ShockComponent::rawScore),
-                        totalScore(in.wtiShock(), ShockComponent::effectiveScore),
-                        dailyScore(in.wtiShock()),
-                        in.wtiShock(),
+                        "에너지 · 유가 충격 (브렌트유)",
+                        "BZ=F",
+                        String.format(Locale.US, "$%.1f", in.brent()),
+                        in.brentChg(),
+                        totalScore(in.brentShock(), ShockComponent::rawScore),
+                        totalScore(in.brentShock(), ShockComponent::effectiveScore),
+                        dailyScore(in.brentShock()),
+                        in.brentShock(),
                         "유가 급락",
                         "유가 급등",
-                        helpFor("CL=F"),
-                        mWti.asOfDate(), mWti.cached(), mWti.fetchedAt()
+                        helpFor("BZ=F"),
+                        mBrent.asOfDate(), mBrent.cached(), mBrent.fetchedAt()
                 ),
                 new SimulatorFactor(
                         "TRADE_TARIFF",
@@ -214,7 +215,7 @@ public class MacroSimulatorService {
                 ),
                 new CoupledReaction(
                         "INFLATION",
-                        "물가 압력 (기대인플레 · CPI)",
+                        "기대인플레이션 (T10YIE)",
                         "T10YIE",
                         String.format(Locale.US, "%.2f%%", in.t10yie()),
                         in.t10yieChg(),
@@ -238,7 +239,7 @@ public class MacroSimulatorService {
                 ),
                 new CoupledReaction(
                         "USD_FX",
-                        "달러 강세 (DXY · 원화 압력)",
+                        "달러 강세 (DXY)",
                         "DX-Y.NYB",
                         String.format(Locale.US, "%.1f", in.dxy()),
                         in.dxyChg(),
@@ -342,7 +343,7 @@ public class MacroSimulatorService {
         themes.add(theme("GICS_XLE", "GICS", "에너지", "XLE", etfLookup,
                 Map.of("OIL_SUPPLY", 0.95, "INFLATION", 0.40, "LABOR_STRESS", -0.35),
                 themeHelp("에너지 (XLE)", "원유·천연가스 시추 및 정유 기업 섹터입니다.",
-                        "WTI 유가 상승과 지정학적 공급 차질 시 매출과 이익이 직접 늘어납니다.",
+                        "국제 유가 상승과 지정학적 공급 차질 시 매출과 이익이 직접 늘어납니다.",
                         "유가 급락이나 심각한 경기 침체(원유 수요 감소)에는 약세를 보입니다.")));
         themes.add(theme("GICS_XLI", "GICS", "산업재", "XLI", etfLookup,
                 Map.of("RISK_APPETITE", 0.65, "LABOR_STRESS", -0.55, "TRADE_TARIFF", -0.40, "OIL_SUPPLY", -0.20),
@@ -576,13 +577,29 @@ public class MacroSimulatorService {
                     List.of("미국 금리 ↑ · 시장 공포(VIX) ↑ · 관세 ↑ → 강달러(DXY ↑)"),
                     "강달러 시 소재·신흥국·금에는 부담, 달러 매출 비중이 큰 국내 수출/조선주엔 일부 완충."
             );
-            case "CL=F" -> new IndicatorHelp(
-                    "WTI 국제 유가 (CL=F)",
-                    "미국 서부텍사스산 원유 선물 가격으로, 글로벌 에너지 비용과 인플레이션의 핵심 선행 지표입니다.",
-                    "운송·제조 원가와 소비자 물가를 끌어올려 소비를 위축시키고 금리 인하 기대를 늦춥니다.",
-                    "기업 원가 부담과 인플레이션 압력이 줄어들어 소비와 증시 전반에 우호적입니다.",
-                    List.of("유가 급등 ↑ → 물가 압력(CPI) ↑ · 소비 위축(위험선호 ↓)"),
-                    "에너지·방산·원자력에는 수혜, 항공·여행·경기소비재에는 직접적인 부담입니다."
+            case "DFEDTARU" -> new IndicatorHelp(
+                    "연준 기준금리 상단 (DFEDTARU)",
+                    "연준이 정한 기준금리 목표 범위의 윗값입니다. 2년물 금리와 비교하면 시장이 앞으로의 정책을 어떻게 보는지 알 수 있습니다.",
+                    "기준금리가 높을수록 단기 자금 조달 비용이 커집니다.",
+                    "기준금리가 내려가면 시중 유동성이 풀리고 대출·투자 여건이 나아집니다.",
+                    List.of("2년물 > 기준금리 → 인상 기대", "2년물 < 기준금리 → 인하 기대"),
+                    "인하 기대가 커지면 성장주·바이오·리츠에 우호, 인상 기대가 커지면 부담입니다."
+            );
+            case "^MOVE" -> new IndicatorHelp(
+                    "MOVE 채권 변동성 지수",
+                    "미국 국채 옵션 가격으로 계산한 채권 시장의 예상 변동성입니다. 채권판 VIX로 불립니다.",
+                    "100 이상이면 주의, 120 이상이면 위험 구간입니다. 금리가 크게 출렁여 담보 가치와 자금 조달이 흔들릴 수 있습니다.",
+                    "100 미만이면 금리 경로에 대한 시장의 생각이 비교적 모여 있다는 뜻입니다.",
+                    List.of("물가·정책 불확실성 ↑ → MOVE ↑ → 유동성 축소 · 신용스프레드 확대"),
+                    "급등 시 은행·리츠·성장주에 부담이며, 주식 변동성(VIX)보다 먼저 움직이기도 합니다."
+            );
+            case "GC=F" -> new IndicatorHelp(
+                    "금 선물 (GC=F)",
+                    "대표 안전자산인 금의 온스당 달러 가격입니다. 이자가 없어 실질금리와 달러에 민감합니다.",
+                    "지정학 불안, 실질금리 하락, 달러 약세, 중앙은행 매입이 겹칠 때 오르기 쉽습니다.",
+                    "실질금리 상승이나 달러 강세로 보유 매력이 줄 때 내리기 쉽습니다.",
+                    List.of("실질금리 ↑ · 달러 ↑ → 금 ↓", "시장 공포 ↑ → 안전자산 선호 → 금 ↑"),
+                    "금 ETF와 금광주에 직접 영향을 주며, 주식 급락기에 분산 효과를 기대할 수 있습니다."
             );
             case "BZ=F" -> new IndicatorHelp(
                     "브렌트유 (BZ=F)",
@@ -590,7 +607,7 @@ public class MacroSimulatorService {
                     "세계 에너지·운송 비용이 올라 물가를 자극하고, 한국 같은 원유 수입국의 무역수지에 부담이 됩니다.",
                     "기업 원가와 물가 압력이 줄지만, 급락이라면 세계 수요 둔화 신호일 수 있습니다.",
                     List.of("공급 차질·지정학 불안 ↑ → 브렌트유 ↑ → 물가 압력 ↑", "세계 경기 둔화 → 원유 수요 ↓ → 브렌트유 ↓"),
-                    "에너지·방산에는 수혜, 항공·여행·경기소비재에는 직접적인 부담입니다."
+                    "에너지·방산·원자력에는 수혜, 항공·여행·경기소비재에는 직접적인 부담입니다."
             );
             case "PCEPILFE" -> new IndicatorHelp(
                     "근원 PCE 물가 (전년 대비)",
@@ -694,7 +711,7 @@ public class MacroSimulatorService {
         String chgLabel = String.format(Locale.US, "%+.2f%%", m.change1DPct());
         return new ThemeImpactItem(
                 id, group, name, ticker, priceFmt,
-                m.change1DPct(), chgLabel, m.ma20GapPct(),
+                m.change1DPct(), chgLabel, m.changePeriod(), m.ma20GapPct(),
                 weights, help, m.demo(), m.asOfDate(), m.cached(), m.fetchedAt()
         );
     }

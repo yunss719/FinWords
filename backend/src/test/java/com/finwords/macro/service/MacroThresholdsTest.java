@@ -42,6 +42,12 @@ class MacroThresholdsTest {
         assertThat(vix(25).text()).isEqualTo("위험");
         assertThat(nfci(0).text()).isEqualTo("안정");
         assertThat(nfci(0.01).text()).isEqualTo("위험");
+        assertThat(MacroThresholds.move(99.9).text()).isEqualTo("안정");
+        assertThat(MacroThresholds.move(100).text()).isEqualTo("주의");
+        assertThat(MacroThresholds.move(120).text()).isEqualTo("위험");
+        assertThat(MacroThresholds.policyExpectation(0.24).text()).isEqualTo("동결 기대");
+        assertThat(MacroThresholds.policyExpectation(0.25).text()).isEqualTo("인상 기대");
+        assertThat(MacroThresholds.policyExpectation(-0.25).text()).isEqualTo("인하 기대");
         assertThat(MacroThresholds.none().text()).isEqualTo("참고");
     }
 

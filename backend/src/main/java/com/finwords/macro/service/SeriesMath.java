@@ -1,7 +1,9 @@
 package com.finwords.macro.service;
 
 import com.finwords.macro.model.IndicatorPoint;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -45,8 +47,8 @@ final class SeriesMath {
     }
 
     /**
-     * 두 시계열이 모두 있는 날짜만 골라 {@code a / b * scale} 비율 시계열을 만듭니다. 선물은 같은 날짜에 정산가와
-     * 야간 실시간 값이 함께 올 수 있어, 같은 날짜 안에서는 순서대로 짝을 맞춥니다.
+     * 두 시계열이 모두 있는 날짜만 골라 {@code a / b * scale} 비율 시계열을 만듭니다. 같은 날짜가 여러 번 있으면 그
+     * 안에서는 순서대로 짝을 맞춥니다.
      */
     static List<IndicatorPoint> ratio(List<IndicatorPoint> a, List<IndicatorPoint> b, double scale) {
         Map<String, List<Double>> denominators = new HashMap<>();
@@ -67,11 +69,61 @@ final class SeriesMath {
 
     /** 마지막 관측일로부터 1년 이내의 값만 남깁니다. */
     static List<IndicatorPoint> lastYear(List<IndicatorPoint> points) {
+        return lastMonths(points, 12);
+    }
+
+    /** 마지막 관측일로부터 달력 기준 {@code months}개월 이내의 값만 남깁니다. */
+    static List<IndicatorPoint> lastMonths(List<IndicatorPoint> points, int months) {
         if (points.isEmpty()) {
             return points;
         }
-        String from = LocalDate.parse(points.get(points.size() - 1).date()).minusYears(1).toString();
+        String from = LocalDate.parse(points.get(points.size() - 1).date()).minusMonths(months).toString();
         return points.stream().filter(p -> p.date().compareTo(from) >= 0).toList();
+    }
+
+    /** {@code count}개 관측 전 대비 변화율(%). 자료가 모자라면 null입니다. */
+    static Double changePct(List<IndicatorPoint> points, int count) {
+        if (points.size() <= count) {
+            return null;
+        }
+        double base = points.get(points.size() - 1 - count).value();
+        return base > 0 ? (points.get(points.size() - 1).value() / base - 1) * 100.0 : null;
+    }
+
+    /** 최근 1년 최고 종가 대비 현재값의 차이(%, 0 이하). 자료가 모자라면 null입니다. */
+    static Double fromHighPct(List<IndicatorPoint> points) {
+        double high = lastYear(points).stream().mapToDouble(IndicatorPoint::value).max().orElse(0);
+        return points.size() > 1 && high > 0
+                ? (points.get(points.size() - 1).value() / high - 1) * 100.0
+                : null;
+    }
+
+    /**
+     * 마지막 두 관측치 사이의 비교 기간 표기. 정상 간격이면 {@code cadence}("1D"·"주간"·"월간")를 그대로 쓰고, 중간
+     * 관측이 빠졌으면 "12/22 대비"·"9월 대비"처럼 실제 비교 대상을 적습니다.
+     */
+    static String comparisonPeriod(List<IndicatorPoint> points, String cadence) {
+        if (points == null || points.size() < 2) {
+            return cadence;
+        }
+        LocalDate prev = LocalDate.parse(points.get(points.size() - 2).date());
+        LocalDate last = LocalDate.parse(points.get(points.size() - 1).date());
+        String prevDay = prev.getMonthValue() + "/" + prev.getDayOfMonth() + " 대비";
+        long days = ChronoUnit.DAYS.between(prev, last);
+        return switch (cadence) {
+            case "월간" -> ChronoUnit.MONTHS.between(prev.withDayOfMonth(1), last.withDayOfMonth(1)) > 1
+                    ? prev.getMonthValue() + "월 대비"
+                    : cadence;
+            case "주간" -> days > 10 ? cadence + ", " + prevDay : cadence;
+            default -> days > 4 || skipsMidweekDay(prev, last) ? prevDay : cadence;
+        };
+    }
+
+    /** 주말을 끼지 않았는데 평일이 빠졌는지. 주말에 붙은 휴장(4일 이하)은 정상 간격으로 봅니다. */
+    private static boolean skipsMidweekDay(LocalDate prev, LocalDate last) {
+        return prev.plusDays(1).isBefore(last)
+                && prev.plusDays(1).datesUntil(last).noneMatch(d ->
+                        d.getDayOfWeek() == DayOfWeek.SATURDAY || d.getDayOfWeek() == DayOfWeek.SUNDAY);
     }
 
     /** {@code current} 이하인 관측치의 비율(0~100). 값이 없으면 50입니다. */

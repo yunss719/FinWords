@@ -7,9 +7,10 @@ import com.finwords.macro.model.IndicatorPoint;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.TreeMap;
+import java.util.function.BinaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -49,37 +50,55 @@ public class YahooFinanceClient {
                 return Collections.emptyList();
             }
 
-            JsonNode result = objectMapper.readTree(json).path("chart").path("result");
-            if (!result.isArray() || result.isEmpty()) {
-                return Collections.emptyList();
-            }
-
-            JsonNode first = result.get(0);
-            // 장중 봉은 현재 시각으로 찍히므로 KST로 변환하면 미국장이 다음 날로 밀립니다. 거래소 현지 날짜를 씁니다.
-            ZoneId exchangeZone = ZoneId.of(
-                    first.path("meta").path("exchangeTimezoneName").asText("Asia/Seoul"));
-            JsonNode timestamps = first.path("timestamp");
-            JsonNode closes = first.path("indicators").path("quote").path(0).path("close");
-            if (!timestamps.isArray() || !closes.isArray()) {
-                return Collections.emptyList();
-            }
-
-            List<IndicatorPoint> points = new ArrayList<>();
-            int size = Math.min(timestamps.size(), closes.size());
-            for (int i = 0; i < size; i++) {
-                JsonNode closeNode = closes.get(i);
-                if (closeNode == null || closeNode.isNull()) {
-                    continue;
-                }
-                LocalDate date = Instant.ofEpochSecond(timestamps.get(i).asLong())
-                        .atZone(exchangeZone)
-                        .toLocalDate();
-                points.add(new IndicatorPoint(date.toString(), closeNode.asDouble()));
-            }
-            return points;
+            return parse(objectMapper.readTree(json));
         } catch (Exception e) {
             log.warn("Yahoo Finance fetch failed for {}: {}", symbol, e.getMessage());
             return Collections.emptyList();
         }
+    }
+
+    /**
+     * 거래일당 값 하나만 날짜 순서로 돌려줍니다. 마지막 봉의 종가가 아직 비어 있으면 같은 응답의 현재가로 채웁니다.
+     *
+     * <p>선물은 정산 뒤 열리는 야간 거래가 같은 날짜로 한 번 더 옵니다. 이 값은 다음 거래일 것이고 만기 교체기에는 다른
+     * 월물 가격이라(예: 브렌트 2월물 정산가 90.65, 3월물 야간 88.15) 그날의 정산가를 남깁니다. 나머지는 나중 값을 씁니다.
+     */
+    static List<IndicatorPoint> parse(JsonNode root) {
+        JsonNode result = root.path("chart").path("result").path(0);
+        JsonNode meta = result.path("meta");
+        JsonNode timestamps = result.path("timestamp");
+        JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
+        if (!timestamps.isArray() || !closes.isArray()) {
+            return List.of();
+        }
+        // 장중 봉은 현재 시각으로 찍히므로 KST로 변환하면 미국장이 다음 날로 밀립니다. 거래소 현지 날짜를 씁니다.
+        ZoneId exchangeZone = ZoneId.of(meta.path("exchangeTimezoneName").asText("Asia/Seoul"));
+
+        boolean keepSettlement = "FUTURE".equals(meta.path("instrumentType").asText());
+        BinaryOperator<Double> sameDay = (first, later) -> keepSettlement ? first : later;
+        TreeMap<LocalDate, Double> byDate = new TreeMap<>();
+        int size = Math.min(timestamps.size(), closes.size());
+        for (int i = 0; i < size; i++) {
+            if (closes.get(i).isNumber()) {
+                byDate.merge(localDate(timestamps.get(i), exchangeZone), closes.get(i).asDouble(), sameDay);
+            }
+        }
+
+        JsonNode price = meta.path("regularMarketPrice");
+        JsonNode time = meta.path("regularMarketTime");
+        boolean lastCloseMissing = size > 0 && !closes.get(size - 1).isNumber();
+        if (lastCloseMissing && price.isNumber() && time.isNumber()) {
+            LocalDate quoteDate = localDate(time, exchangeZone);
+            if (byDate.isEmpty() || !quoteDate.isBefore(byDate.lastKey())) {
+                byDate.merge(quoteDate, price.asDouble(), sameDay);
+            }
+        }
+        return byDate.entrySet().stream()
+                .map(e -> new IndicatorPoint(e.getKey().toString(), e.getValue()))
+                .toList();
+    }
+
+    private static LocalDate localDate(JsonNode epochSecond, ZoneId zone) {
+        return Instant.ofEpochSecond(epochSecond.asLong()).atZone(zone).toLocalDate();
     }
 }

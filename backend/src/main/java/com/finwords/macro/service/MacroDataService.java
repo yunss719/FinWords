@@ -12,6 +12,7 @@ import com.finwords.macro.model.MarketOverviewResponse;
 import com.finwords.macro.model.RegimeAssessment;
 import com.finwords.macro.model.ShockComponent;
 import com.finwords.macro.model.SimulatorPayload;
+import com.finwords.macro.service.MacroRegimeService.Factor;
 import jakarta.annotation.PostConstruct;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -19,6 +20,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -136,6 +138,7 @@ public class MacroDataService {
         // FRED series
         double dgs10 = loadFred("DGS10", oneYearAgo, 4.38, 0.04, now);
         double dgs2 = loadFred("DGS2", oneYearAgo, 4.12, 0.03, now);
+        double fedUpper = loadFred("DFEDTARU", oneYearAgo, 4.25, 0.0, now);
         double dfii10 = loadFred("DFII10", oneYearAgo, 2.04, 0.03, now);
         double t10y2y = loadFred("T10Y2Y", oneYearAgo, 0.26, 0.04, now);
         double t10yie = loadFred("T10YIE", oneYearAgo, 2.34, 0.03, now);
@@ -173,21 +176,21 @@ public class MacroDataService {
         double kospi = loadYahoo("^KS11", "1y", 2540.0, 22.0, now);
         double sox = loadYahoo("^SOX", "1y", 5120.0, 65.0, now);
         double vix = loadYahoo("^VIX", "1y", 19.4, 1.1, now);
+        double move = loadYahoo("^MOVE", "1y", 85.0, 3.0, now);
         double dxy = loadYahoo("DX-Y.NYB", "1y", 106.4, 0.45, now);
         double usdKrw = loadYahoo("KRW=X", "1y", 1412.0, 6.0, now);
         double usdJpy = loadYahoo("JPY=X", "1y", 154.2, 0.8, now);
         double usdCny = loadYahoo("CNY=X", "1y", 7.24, 0.02, now);
         double brent = loadYahoo("BZ=F", "1y", 76.0, 1.2, now);
-        double wti = loadYahoo("CL=F", "1y", 71.8, 1.2, now);
         loadYahoo("HG=F", "1y", 4.18, 0.06, now);
-        loadYahoo("GC=F", "1y", 2685.0, 20.0, now);
+        double gold = loadYahoo("GC=F", "1y", 2685.0, 20.0, now);
         loadYahoo("RSP", "1y", 178.4, 1.1, now);
         loadYahoo("SPY", "1y", 596.0, 3.6, now);
 
-        // Yahoo Finance GICS 11 + Core Themes 14 ETFs (3mo is lightweight and covers 1D + MA20)
+        // Yahoo Finance GICS 11 + Core Themes 14 ETFs (1Y 차트와 고점 대비를 실제 1년으로 계산)
         for (Map.Entry<String, Double> entry : THEME_ETF_DEFAULTS.entrySet()) {
             double base = entry.getValue();
-            loadYahoo(entry.getKey(), "3mo", base, Math.max(0.25, base * 0.012), now);
+            loadYahoo(entry.getKey(), "1y", base, Math.max(0.25, base * 0.012), now);
         }
 
         double rspSpy = loadRatio("RSP_SPY", "RSP", "SPY", 1.0);
@@ -216,19 +219,42 @@ public class MacroDataService {
         long totalCount = liveFlag.size() + 1L;
         String dataSource = liveCount == 0 ? "DEMO" : (liveCount == totalCount ? "LIVE" : "PARTIAL");
 
-        RegimeAssessment regime = regimeService.assess(dfii10, hySpread, nfci, eputrade, tradeBands, vix, fgScore, t10y2y);
+        LocalDate today = LocalDate.now(KST);
+        double unrateRise = unrate
+                - historyCache.get("UNRATE").stream().mapToDouble(IndicatorPoint::value).min().orElse(unrate);
+        Map<Factor, Double> regimeInputs = new EnumMap<>(Factor.class);
+        regimeInputs.put(Factor.REAL_YIELD, liveOrNull("DFII10", dfii10));
+        regimeInputs.put(Factor.CREDIT, liveOrNull("BAMLH0A0HYM2", hySpread));
+        regimeInputs.put(Factor.FINANCIAL_CONDITIONS, liveOrNull("NFCI", nfci));
+        regimeInputs.put(Factor.VIX, liveOrNull("^VIX", vix));
+        regimeInputs.put(Factor.BOND_VOLATILITY, liveOrNull("^MOVE", move));
+        regimeInputs.put(Factor.CORE_PCE, liveOrNull("PCEPILFE", pceYoY));
+        regimeInputs.put(Factor.CPI, liveOrNull("CPIAUCSL", cpiYoY));
+        regimeInputs.put(Factor.DOLLAR, liveOrNull("DX-Y.NYB", dxy));
+        regimeInputs.put(Factor.BRENT, liveOrNull("BZ=F", brent));
+        regimeInputs.put(Factor.LEADING_INDEX, liveOrNull("OECD_CLI_G20", cliG20));
+        regimeInputs.put(Factor.UNEMPLOYMENT_RISE, liveOrNull("UNRATE", unrateRise));
+        regimeInputs.put(Factor.PAYROLLS, liveOrNull("PAYEMS", payroll3m));
+        regimeInputs.put(Factor.TERM_SPREAD, liveOrNull("T10Y2Y", t10y2y));
+        regimeInputs.put(Factor.TRADE, liveOrNull("EPUTRADE", eputrade));
+        regimeInputs.put(Factor.FEAR_GREED, fgLive ? fgScore : null);
+        double tradeWeight = StalenessDecay.weight(StalenessDecay.Cadence.MONTHLY, StalenessDecay.daysSinceRelease(
+                asOfDate("EPUTRADE"), StalenessDecay.EPUTRADE_RELEASE_LAG_DAYS, today));
+        RegimeAssessment regime = regimeService.assess(
+                new MacroRegimeService.Inputs(regimeInputs, tradeBands, tradeWeight));
 
         MacroThresholds.Signal realYieldSignal = MacroThresholds.realYield(dfii10);
         MacroThresholds.Signal creditSignal = MacroThresholds.hySpread(hySpread);
         MacroThresholds.Signal nfciSignal = MacroThresholds.nfci(nfci);
         MacroThresholds.Signal dollarSignal = MacroThresholds.dollarIndex(dxy);
+        MacroThresholds.Signal moveSignal = MacroThresholds.move(move);
+        MacroThresholds.Signal policySignal = MacroThresholds.policyExpectation(dgs2 - fedUpper);
         MacroThresholds.Signal vixSignal = MacroThresholds.vix(vix);
         MacroThresholds.Signal tradeSignal = MacroThresholds.tradeUncertainty(eputrade, tradeBands);
         MacroThresholds.Signal brentSignal = MacroThresholds.brent(brent);
         MacroThresholds.Signal pceSignal = MacroThresholds.corePce(pceYoY);
         MacroThresholds.Signal laborSignal = MacroThresholds.employment(
-                unrate - historyCache.get("UNRATE").stream().mapToDouble(IndicatorPoint::value).min().orElse(unrate),
-                payroll3m);
+                unrateRise, payroll3m);
         MacroThresholds.Signal cliSignal = MacroThresholds.leadingIndicator(cliG20, prevDelta("OECD_CLI_G20", 0.0));
 
         List<IndicatorSnapshot> core = List.of(
@@ -257,13 +283,13 @@ public class MacroDataService {
                         laborSignal.level(), laborSignal.text(),
                         "실업률과 비농업 고용 증감으로 보는 실물 경기", now),
                         "PAYEMS", "비농업 고용 3개월 평균 증감", signed("%+.0fK/월", payroll3m),
-                        signed("%+.0fK (월간)", prevDelta("PAYEMS", 0.0))),
+                        changeLabel("PAYEMS", "월간", "%+.0fK", prevDelta("PAYEMS", 0.0))),
                 withDetail(snapshot("OECD_CLI_G20", "OECD 경기선행지수 (G20)", "성장", "OECD", cliG20, "", "%.2f",
                         prevDelta("OECD_CLI_G20", 0.0), "pt", 1.0, "월간",
                         cliSignal.level(), cliSignal.text(),
                         "세계 성장 방향 · 100이 장기 추세 (추세 확인용)", now),
                         "OECD_CLI_CHN", "중국", String.format(Locale.US, "%.2f", latest("OECD_CLI_CHN")),
-                        signed("%+.2f (월간)", prevDelta("OECD_CLI_CHN", 0.0)))
+                        changeLabel("OECD_CLI_CHN", "월간", "%+.2f", prevDelta("OECD_CLI_CHN", 0.0)))
         );
 
         List<IndicatorSnapshot> auxiliary = List.of(
@@ -271,6 +297,12 @@ public class MacroDataService {
                         prevDelta("DGS10", 0.04), "bp", 100.0, "1D",
                         dgs10 >= 4.5 ? "WARNING" : "NEUTRAL", dgs10 >= 4.5 ? "주의" : "보통",
                         "주식 밸류에이션 할인율의 핵심 기준", now),
+                withDetail(snapshot("DGS2", "미 2년물 금리", "금리", "FRED", dgs2, "%", "%.2f%%",
+                        prevDelta("DGS2", 0.02), "bp", 100.0, "1D",
+                        policySignal.level(), policySignal.text(),
+                        signed("기준금리 상단보다 %+.0fbp", (dgs2 - fedUpper) * 100.0) + " · 1~2년 정책 기대", now),
+                        "DFEDTARU", "연준 기준금리 상단", String.format(Locale.US, "%.2f%%", fedUpper),
+                        changeLabel("DFEDTARU", "1D", "%+.0fbp", prevDelta("DFEDTARU", 0.0) * 100.0)),
                 snapshot("T10Y2Y", "장단기 금리차 (10Y-2Y)", "금리", "FRED", t10y2y, "%p", "%+.2f%%p",
                         prevDelta("T10Y2Y", 0.02), "bp", 100.0, "1D",
                         t10y2y < 0 ? "WARNING" : "POSITIVE", t10y2y < 0 ? "역전" : "안정",
@@ -285,12 +317,16 @@ public class MacroDataService {
                         "0 극단적 공포 ~ 100 극단적 탐욕",
                         fgUpdatedAt, !fgLive,
                         simulatorService.helpFor("CNN_FG"),
-                        fgAsOf, fearGreedCached, null, null
+                        fgAsOf, fearGreedCached, null, null, null, null
                 ),
                 snapshot("^VIX", "VIX 변동성 지수", "변동성", "Yahoo", vix, "", "%.1f",
                         prevPct("^VIX", 2.8), "%", 1.0, "1D",
                         vixSignal.level(), vixSignal.text(),
                         "S&P 500 옵션 가격 기반 30일 예상 변동성", now),
+                snapshot("^MOVE", "MOVE 채권 변동성", "변동성", "Yahoo", move, "", "%.1f",
+                        prevPct("^MOVE", 1.0), "%", 1.0, "1D",
+                        moveSignal.level(), moveSignal.text(),
+                        "미 국채 옵션 가격 기반 예상 변동성 · 100 이상 주의", now),
                 snapshot("NFCI", "금융여건지수 (NFCI)", "유동성", "FRED", nfci, "", "%+.2f",
                         prevDelta("NFCI", -0.02), "pt", 1.0, "주간",
                         nfciSignal.level(), nfciSignal.text(),
@@ -305,7 +341,7 @@ public class MacroDataService {
                         tradeSignal.rule(), now),
                 snapshot("CPIAUCSL", "소비자물가 (CPI 전년비)", "물가", "FRED", cpiYoY, "%", "%.1f%%",
                         prevDelta("CPIAUCSL", 0.0), "%p", 1.0, "월간",
-                        cpiYoY >= 3.2 ? "WARNING" : "POSITIVE", cpiYoY >= 3.2 ? "주의" : "안정",
+                        cpiYoY >= MacroThresholds.CPI_HIGH ? "WARNING" : "POSITIVE", cpiYoY >= MacroThresholds.CPI_HIGH ? "주의" : "안정",
                         "월간 발표 · 소비자가 체감하는 물가 상승률", now)
         );
 
@@ -316,87 +352,91 @@ public class MacroDataService {
         List<IndicatorSnapshot> globalIndices = List.of(
                 withRole("추세", snapshot("^GSPC", "S&P 500", "미국", "Yahoo", sp500, "", "%,.0f",
                         prevPct("^GSPC", 0.5), "%", 1.0, "1D",
-                        trendLevel(sp500Trend, 1.0), trendText(sp500Trend, 1.0),
+                        "NEUTRAL", trendText(sp500Trend, 1.0),
                         "미국 대형주 대표 지수", now)),
                 withRole("성장주", snapshot("^IXIC", "나스닥 종합", "미국", "Yahoo", nasdaq, "", "%,.0f",
                         prevPct("^IXIC", 0.8), "%", 1.0, "1D",
-                        trendLevel(nasdaqTrend, 1.0), trendText(nasdaqTrend, 1.0),
+                        "NEUTRAL", trendText(nasdaqTrend, 1.0),
                         "기술·성장주 심리 반영", now)),
                 withRole("수출·환율", snapshot("^KS11", "코스피", "한국", "Yahoo", kospi, "", "%,.0f",
                         prevPct("^KS11", -0.4), "%", 1.0, "1D",
-                        trendLevel(kospiTrend, 1.0), trendText(kospiTrend, 1.0),
+                        "NEUTRAL", trendText(kospiTrend, 1.0),
                         "한국 대표 지수 (달러·반도체 민감)", now)),
                 withRole("경기민감", snapshot("^SOX", "필라델피아 반도체", "반도체", "Yahoo", sox, "", "%,.0f",
                         prevPct("^SOX", 0.9), "%", 1.0, "1D",
-                        trendLevel(soxTrend, 1.0), trendText(soxTrend, 1.0),
+                        "NEUTRAL", trendText(soxTrend, 1.0),
                         "글로벌 AI·제조업 수출 선행 지표", now))
         );
 
         double krwTrend = ma20GapPct("KRW=X", prevPct("KRW=X", 0.3));
         double jpyTrend = ma20GapPct("JPY=X", prevPct("JPY=X", -0.2));
         double cnyTrend = ma20GapPct("CNY=X", prevPct("CNY=X", 0.1));
-        double wtiTrend = ma20GapPct("CL=F", prevPct("CL=F", 0.4));
+        double brentTrend = ma20GapPct("BZ=F", prevPct("BZ=F", 0.4));
+        double goldTrend = ma20GapPct("GC=F", prevPct("GC=F", 0.3));
         double rspSpyTrend = ma20GapPct("RSP_SPY", prevPct("RSP_SPY", 0.0));
         double copperGoldTrend = ma20GapPct("COPPER_GOLD", prevPct("COPPER_GOLD", 0.0));
         List<IndicatorSnapshot> macroFx = List.of(
                 withRole("환율", snapshot("KRW=X", "USD / KRW", "환율", "Yahoo", usdKrw, "원", "%,.0f원",
                         prevPct("KRW=X", 0.3), "%", 1.0, "1D",
-                        usdKrw >= 1400 ? "WARNING" : trendLevel(krwTrend, 0.5),
+                        usdKrw >= 1400 ? "WARNING" : "NEUTRAL",
                         usdKrw >= 1400 ? "고환율" : trendText(krwTrend, 0.5),
                         "원·달러 환율 및 외국인 수급 압력", now)),
                 withRole("캐리 관찰", snapshot("JPY=X", "USD / JPY", "환율", "Yahoo", usdJpy, "엔", "%.1f",
                         prevPct("JPY=X", -0.2), "%", 1.0, "1D",
-                        trendLevel(jpyTrend, 0.5), trendText(jpyTrend, 0.5),
+                        "NEUTRAL", trendText(jpyTrend, 0.5),
                         "급격한 엔화 강세 시 엔 캐리 청산 변동성 주의", now)),
                 withRole("관세 민감", snapshot("CNY=X", "USD / CNY", "환율", "Yahoo", usdCny, "위안", "%.2f",
                         prevPct("CNY=X", 0.1), "%", 1.0, "1D",
-                        usdCny >= 7.25 ? "WARNING" : trendLevel(cnyTrend, 0.5),
+                        usdCny >= 7.25 ? "WARNING" : "NEUTRAL",
                         usdCny >= 7.25 ? "관세 주의" : trendText(cnyTrend, 0.5),
                         "미·중 관세 갈등의 실시간 환율 프록시", now)),
-                withRole("물가 선행", snapshot("CL=F", "WTI 유가", "원자재", "Yahoo", wti, "$", "$%.1f",
-                        prevPct("CL=F", 0.4), "%", 1.0, "1D",
-                        wti >= 85 ? "WARNING" : trendLevel(wtiTrend, 1.0),
-                        wti >= 85 ? "주의" : trendText(wtiTrend, 1.0),
+                withRole("물가 선행", snapshot("BZ=F", "브렌트유", "원자재", "Yahoo", brent, "$", "$%.1f",
+                        prevPct("BZ=F", 0.4), "%", 1.0, "1D",
+                        brentSignal.level(),
+                        brentSignal.isBurden() ? brentSignal.text() : trendText(brentTrend, 1.0),
                         "지정학 리스크와 인플레이션 재자극 여부", now)),
+                withRole("안전자산", snapshot("GC=F", "금", "원자재", "Yahoo", gold, "$", "$%,.0f",
+                        prevPct("GC=F", 0.3), "%", 1.0, "1D",
+                        "NEUTRAL", trendText(goldTrend, 1.0),
+                        "실질금리·달러와 반대로 움직이는 대표 안전자산", now)),
                 withRole("대형주 대비", snapshot("RSP_SPY", "시장 폭 (RSP / SPY)", "내부체력", "Yahoo", rspSpy, "ratio", "%.3f",
                         prevPct("RSP_SPY", 0.0), "%", 1.0, "1D",
-                        trendLevel(rspSpyTrend, 1.0), trendText(rspSpyTrend, 1.0),
+                        "NEUTRAL", trendText(rspSpyTrend, 1.0),
                         "하락 시 소수 빅테크 쏠림, 상승 시 건강한 확산", now)),
                 withRole("경기 vs 안전", snapshot("COPPER_GOLD", "구리 / 금 비율", "원자재", "Yahoo", copperGold, "ratio", "%.2f",
                         prevPct("COPPER_GOLD", 0.0), "%", 1.0, "1D",
-                        trendLevel(copperGoldTrend, 1.0), trendText(copperGoldTrend, 1.0),
+                        "NEUTRAL", trendText(copperGoldTrend, 1.0),
                         "상승 시 경기 확장 기대, 하락 시 안전자산 선호", now))
         );
 
         // 원인 점수: 최근 60회 변화 대비 표준화(-100 ~ +100) 후, 오래된 주간·월간 자료의 비중을 줄입니다.
-        LocalDate today = LocalDate.now(KST);
         MacroSimulatorService.LiveMacroInputs simInputs = new MacroSimulatorService.LiveMacroInputs(
-                dgs2, signed("%+.0fbp (1D)", prevDelta("DGS2", 0.02) * 100.0),
+                dgs2, changeLabel("DGS2", "1D", "%+.0fbp", prevDelta("DGS2", 0.02) * 100.0),
                 List.of(dailyShock("DGS2", "미 2년물", 1.0, 12)),
-                wti, signed("%+.2f%% (1D)", prevPct("CL=F", 0.4)),
-                List.of(dailyShock("CL=F", "WTI", 1.0, 18)),
-                eputrade, signed("%+.1f%% (월간)", prevPct("EPUTRADE", 12.0)),
+                brent, changeLabel("BZ=F", "1D", "%+.2f%%", prevPct("BZ=F", 0.4)),
+                List.of(dailyShock("BZ=F", "브렌트유", 1.0, 18)),
+                eputrade, changeLabel("EPUTRADE", "월간", "%+.1f%%", prevPct("EPUTRADE", 12.0)),
                 List.of(
                         shock("EPUTRADE", "무역 불확실성", StalenessDecay.Cadence.MONTHLY,
                                 StalenessDecay.EPUTRADE_RELEASE_LAG_DAYS, 0.6, 25, today),
                         dailyShock("CNY=X", "위안화", 0.4, 10)),
-                icsa / 1000.0, signed("%+.0fK (주간)", prevDelta("ICSA", 3000.0) / 1000.0),
+                icsa / 1000.0, changeLabel("ICSA", "주간", "%+.0fK", prevDelta("ICSA", 3000.0) / 1000.0),
                 List.of(shock("ICSA", "신규 실업수당", StalenessDecay.Cadence.WEEKLY,
                         StalenessDecay.ICSA_RELEASE_LAG_DAYS, 1.0, 5, today)),
-                vix, signed("%+.2f%% (1D)", prevPct("^VIX", 2.8)),
+                vix, changeLabel("^VIX", "1D", "%+.2f%%", prevPct("^VIX", 2.8)),
                 List.of(dailyShock("^VIX", "VIX", 1.0, 15)),
                 // 연쇄 반응 6축의 현재 상태
-                nfci, signed("%+.2f (주간)", prevDelta("NFCI", -0.02)),
+                nfci, changeLabel("NFCI", "주간", "%+.2f", prevDelta("NFCI", -0.02)),
                 reactionState("NFCI", nfci, nfciSignal),
-                dfii10, signed("%+.0fbp (1D)", prevDelta("DFII10", 0.03) * 100.0),
+                dfii10, changeLabel("DFII10", "1D", "%+.0fbp", prevDelta("DFII10", 0.03) * 100.0),
                 reactionState("DFII10", dfii10, realYieldSignal),
-                t10yie, signed("%+.0fbp (1D)", prevDelta("T10YIE", 0.02) * 100.0),
+                t10yie, changeLabel("T10YIE", "1D", "%+.0fbp", prevDelta("T10YIE", 0.02) * 100.0),
                 reactionState("T10YIE", t10yie, MacroThresholds.none()),
-                dxy, signed("%+.2f%% (1D)", prevPct("DX-Y.NYB", 0.2)),
+                dxy, changeLabel("DX-Y.NYB", "1D", "%+.2f%%", prevPct("DX-Y.NYB", 0.2)),
                 reactionState("DX-Y.NYB", dxy, dollarSignal),
-                hySpread, signed("%+.0fbp (1D)", prevDelta("BAMLH0A0HYM2", -0.02) * 100.0),
+                hySpread, changeLabel("BAMLH0A0HYM2", "1D", "%+.0fbp", prevDelta("BAMLH0A0HYM2", -0.02) * 100.0),
                 reactionState("BAMLH0A0HYM2", hySpread, creditSignal),
-                copperGold, signed("%+.2f%% (1D)", prevPct("COPPER_GOLD", 0.0)),
+                copperGold, changeLabel("COPPER_GOLD", "1D", "%+.2f%%", prevPct("COPPER_GOLD", 0.0)),
                 reactionState("COPPER_GOLD", copperGold, MacroThresholds.none())
         );
 
@@ -421,15 +461,17 @@ public class MacroDataService {
     public HistoryResponse getHistory(String key, String range) {
         String normalizedRange = range == null ? "1Y" : range.toUpperCase(Locale.US);
         List<IndicatorPoint> all = historyCache.getOrDefault(key, List.of());
-        int limit = switch (normalizedRange) {
-            case "1M" -> 22;
-            case "3M" -> 66;
-            case "6M" -> 130;
-            default -> all.size();
+        int months = switch (normalizedRange) {
+            case "1M" -> 1;
+            case "3M" -> 3;
+            case "6M" -> 6;
+            default -> 12;
         };
-        List<IndicatorPoint> sliced = all.size() > limit
-                ? all.subList(all.size() - limit, all.size())
-                : all;
+        List<IndicatorPoint> sliced = SeriesMath.lastMonths(all, months);
+        if (sliced.size() < 2) {
+            // 월간 지표에 빠진 달이 있어도 선을 그릴 수 있게 최소 두 점은 남깁니다.
+            sliced = all.subList(Math.max(0, all.size() - 2), all.size());
+        }
 
         return new HistoryResponse(
                 key,
@@ -445,7 +487,7 @@ public class MacroDataService {
         List<IndicatorPoint> pts = historyCache.get(ticker);
         double fallbackPrice = THEME_ETF_DEFAULTS.getOrDefault(ticker, 100.0);
         if (pts == null || pts.isEmpty()) {
-            return new MacroSimulatorService.EtfMetric(fallbackPrice, 0.0, 0.0, true, null, false, null);
+            return new MacroSimulatorService.EtfMetric(fallbackPrice, 0.0, "1D", 0.0, true, null, false, null);
         }
         double latest = pts.get(pts.size() - 1).value();
         double chg1D = prevPct(ticker, 0.0);
@@ -454,6 +496,7 @@ public class MacroDataService {
         return new MacroSimulatorService.EtfMetric(
                 latest,
                 Math.round(chg1D * 100.0) / 100.0,
+                SeriesMath.comparisonPeriod(pts, "1D"),
                 Math.round(ma20Gap * 100.0) / 100.0,
                 !liveFlag.getOrDefault(ticker, false),
                 asOfDate(ticker),
@@ -592,7 +635,7 @@ public class MacroDataService {
                 s.help(), s.asOfDate(),
                 s.cached() || cachedFlag.getOrDefault(detailKey, false),
                 new IndicatorDetail(detailKey, label, formattedValue, changeLabel, asOfDate(detailKey)),
-                s.role());
+                s.role(), s.change5DPct(), s.fromHigh1YPct());
     }
 
     private IndicatorSnapshot snapshot(
@@ -620,7 +663,10 @@ public class MacroDataService {
             case "%p" -> "%+.2f%%p";
             default -> "%+.2f%%";
         };
-        String changeLabel = signed(changeFormat + " (" + periodLabel + ")", change * changeScale);
+        String changeLabel = changeLabel(key, periodLabel, changeFormat, change * changeScale);
+
+        // 5거래일 수익률과 고점 대비는 가격 시계열(Yahoo)에만 뜻이 있습니다.
+        boolean priced = "Yahoo".equals(source) && liveFlag.getOrDefault(key, false);
 
         return new IndicatorSnapshot(
                 key, label, category, source,
@@ -631,8 +677,14 @@ public class MacroDataService {
                 asOfDate(key),
                 cachedFlag.getOrDefault(key, false),
                 null,
-                null
+                null,
+                priced ? round2(SeriesMath.changePct(historyCache.get(key), 5)) : null,
+                priced ? round2(SeriesMath.fromHighPct(historyCache.get(key))) : null
         );
+    }
+
+    private static Double round2(Double value) {
+        return value == null ? null : Math.round(value * 100.0) / 100.0;
     }
 
     /** 지표의 고정 성격 태그를 붙입니다. 현재 상태(signalText)와 섞이지 않게 따로 둡니다. */
@@ -641,7 +693,8 @@ public class MacroDataService {
                 s.key(), s.label(), s.category(), s.source(), s.value(), s.formattedValue(),
                 s.changeValue(), s.changeLabel(), s.unit(), s.signal(), s.signalText(),
                 s.percentile1Y(), s.positionBasis(), s.description(), s.updatedAt(), s.demo(),
-                s.help(), s.asOfDate(), s.cached(), s.detail(), role);
+                s.help(), s.asOfDate(), s.cached(), s.detail(), role,
+                s.change5DPct(), s.fromHigh1YPct());
     }
 
     /** 최근 20거래일(약 1개월) 이동평균 대비 이격도(%). 데이터가 부족하면 fallback을 반환합니다. */
@@ -655,21 +708,12 @@ public class MacroDataService {
         return ma20 != 0 ? ((latest - ma20) / ma20) * 100.0 : fallback;
     }
 
-    /** 최근 1개월(MA20) 대비 추세 방향. ±bandPct 이내면 보합으로 봅니다. */
+    /** 최근 1개월(MA20) 대비 추세 방향. ±bandPct 이내면 보합으로 봅니다. 위험 신호가 아니라 방향이므로 배지는 항상 NEUTRAL입니다. */
     private static String trendText(double gapPct, double bandPct) {
         if (Math.abs(gapPct) < bandPct) {
             return "보합";
         }
         return gapPct > 0 ? "상승" : "하락";
-    }
-
-    /** 최근 1개월(MA20) 추세 배지 색 (상승 초록 · 하락 주황 · 보합 회색) */
-    private static String trendLevel(double gapPct, double bandPct) {
-        return switch (trendText(gapPct, bandPct)) {
-            case "상승" -> "POSITIVE";
-            case "하락" -> "WARNING";
-            default -> "NEUTRAL";
-        };
     }
 
     /** 해당 시리즈의 마지막 관측일. 샘플 데이터는 날짜가 임의 생성되므로 null을 반환합니다. */
@@ -678,6 +722,16 @@ public class MacroDataService {
         return pts == null || pts.isEmpty() || !liveFlag.getOrDefault(key, false)
                 ? null
                 : pts.get(pts.size() - 1).date();
+    }
+
+    /** 국면 판정 입력값. 한 번도 받지 못해 샘플을 쓰는 지표는 null로 넘겨 판정에서 제외합니다. */
+    private Double liveOrNull(String key, double value) {
+        return liveFlag.getOrDefault(key, false) ? value : null;
+    }
+
+    /** 변화량 뒤에 비교 기간을 붙입니다. 중간 관측이 빠졌으면 실제 비교 대상 날짜를 적습니다. */
+    private String changeLabel(String key, String cadence, String format, double change) {
+        return signed(format, change) + " (" + SeriesMath.comparisonPeriod(historyCache.get(key), cadence) + ")";
     }
 
     private double prevDelta(String key, double fallback) {
@@ -772,7 +826,9 @@ public class MacroDataService {
             case "JPY=X" -> "USD / JPY";
             case "CNY=X" -> "USD / CNY";
             case "BZ=F" -> "브렌트유";
-            case "CL=F" -> "WTI 유가";
+            case "GC=F" -> "금 선물";
+            case "^MOVE" -> "MOVE 채권 변동성 지수";
+            case "DFEDTARU" -> "연준 기준금리 상단";
             case "PCEPILFE" -> "근원 PCE 물가 (전년비)";
             case "CPIAUCSL" -> "소비자물가 (CPI 전년비)";
             case "UNRATE" -> "미국 실업률";
@@ -787,10 +843,10 @@ public class MacroDataService {
 
     private String unitFor(String key) {
         return switch (key) {
-            case "DGS10", "DGS2", "DFII10", "T10Y2Y", "T10YIE", "BAMLH0A0HYM2",
+            case "DGS10", "DGS2", "DFII10", "T10Y2Y", "T10YIE", "BAMLH0A0HYM2", "DFEDTARU",
                     "PCEPILFE", "CPIAUCSL", "UNRATE" -> "%";
             case "KRW=X" -> "원";
-            case "CL=F", "BZ=F", "GC=F" -> "$";
+            case "BZ=F", "GC=F" -> "$";
             default -> "";
         };
     }
