@@ -1,19 +1,33 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { Moon, RefreshCw, Sun } from 'lucide-react'
 import { fetchHistory, fetchOverview, refreshOverview } from '@/api/macroApi'
 import { IndicatorHelpModal } from '@/components/dashboard/IndicatorHelpModal'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ChunkBoundary, ErrorNotice } from '@/components/ui/error-notice'
 import { Skeleton } from '@/components/ui/separator'
-import { summarizeAsOf } from '@/lib/asOf'
+import { formatRefreshStatus, refreshNotice, summarizeAsOf } from '@/lib/asOf'
 import { ZERO_STEPS } from '@/lib/simulatorSteps'
+import { readDark, saveDark } from '@/lib/theme'
 import { ROUTE_HREF, useRoute } from '@/lib/useRoute'
 import type { Route } from '@/lib/useRoute'
 import { cn } from '@/lib/utils'
 import { RegimePage } from '@/pages/RegimePage'
-import { SimulatorPage } from '@/pages/SimulatorPage'
 import type { HistoryResponse, IndicatorHelp, MarketOverviewResponse } from '@/types/macro'
+
+const SimulatorPage = lazy(() =>
+  import('@/pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage }))
+)
+
+const SOURCE_BADGE = {
+  LIVE: { variant: 'positive', text: '실시간 연동' },
+  PARTIAL: { variant: 'warning', text: '부분 실시간 (일부 미수집)' },
+  CACHED: { variant: 'warning', text: '캐시 유지 (최근 수집 실패)' },
+  DEMO: { variant: 'secondary', text: '미연동' },
+} as const
+
+const errorMessage = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 const PAGES: Record<Route, { label: string; description: string }> = {
   regime: {
@@ -39,9 +53,13 @@ export function App() {
   const [range, setRange] = useState('1Y')
   const [history, setHistory] = useState<HistoryResponse | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  /** 값을 올리면 지금 선택된 지표·기간으로 차트를 다시 받습니다. */
+  const [historyVersion, setHistoryVersion] = useState(0)
 
   const [activeHelp, setActiveHelp] = useState<IndicatorHelp | null>(null)
-  const [dark, setDark] = useState(false)
+  const [dark, setDark] = useState(readDark)
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
@@ -51,27 +69,24 @@ export function App() {
     document.title = `${PAGES[route].label} — 거시 지표 인과 콘솔`
   }, [route])
 
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 5000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  const reloadHistory = useCallback(() => setHistoryVersion((v) => v + 1), [])
+
   const loadOverview = useCallback(async () => {
+    setLoading(true)
     try {
-      setError(null)
       const data = await fetchOverview()
       setOverview(data)
+      setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '백엔드 API에 연결할 수 없습니다.')
+      setError(errorMessage(e, '백엔드 API에 연결할 수 없습니다.'))
     } finally {
       setLoading(false)
-    }
-  }, [])
-
-  const loadHistory = useCallback(async (key: string, r: string) => {
-    setHistoryLoading(true)
-    try {
-      const data = await fetchHistory(key, r)
-      setHistory(data)
-    } catch {
-      setHistory(null)
-    } finally {
-      setHistoryLoading(false)
     }
   }, [])
 
@@ -79,21 +94,51 @@ export function App() {
     void loadOverview()
   }, [loadOverview])
 
+  // 선택이 바뀌면 이전 요청을 취소하므로 늦게 온 응답이 최신 차트를 덮어쓰지 않습니다.
   useEffect(() => {
-    void loadHistory(selectedKey, range)
-  }, [selectedKey, range, loadHistory])
+    const controller = new AbortController()
+    const { signal } = controller
+    setHistoryLoading(true)
+    setHistoryError(null)
+    fetchHistory(selectedKey, range, signal)
+      .then((data) => {
+        if (signal.aborted) return
+        setHistory(data)
+        setHistoryLoading(false)
+      })
+      .catch((e: unknown) => {
+        if (signal.aborted) return
+        setHistory(null)
+        setHistoryError(errorMessage(e, '시계열을 받지 못했습니다.'))
+        setHistoryLoading(false)
+      })
+    return () => controller.abort()
+  }, [selectedKey, range, historyVersion])
 
   const handleRefresh = async () => {
     setRefreshing(true)
+    setNotice('')
     try {
       const data = await refreshOverview()
       setOverview(data)
-      await loadHistory(selectedKey, range)
+      setError(null)
+      setNotice(refreshNotice(data.refresh))
+      reloadHistory()
     } catch (e) {
-      setError(e instanceof Error ? e.message : '새로고침에 실패했습니다.')
+      setError(errorMessage(e, '새로고침에 실패했습니다.'))
     } finally {
       setRefreshing(false)
     }
+  }
+
+  const retryAll = () => {
+    void loadOverview()
+    reloadHistory()
+  }
+
+  const toggleDark = () => {
+    setDark(!dark)
+    saveDark(!dark)
   }
 
   return (
@@ -106,19 +151,10 @@ export function App() {
               <h1 className="text-lg font-extrabold tracking-tight">거시 지표 인과 콘솔</h1>
               {overview && (
                 <Badge
-                  variant={
-                    overview.dataSource === 'LIVE'
-                      ? 'positive'
-                      : overview.dataSource === 'PARTIAL'
-                        ? 'warning'
-                        : 'secondary'
-                  }
+                  variant={SOURCE_BADGE[overview.dataSource].variant}
+                  title={`최근 시도: 성공 ${overview.refresh.succeeded} · 캐시 유지 ${overview.refresh.cached} · 미수집 ${overview.refresh.missing}`}
                 >
-                  {overview.dataSource === 'LIVE'
-                    ? '실시간 연동'
-                    : overview.dataSource === 'PARTIAL'
-                      ? '부분 실시간 (일부 미수집)'
-                      : '미연동'}
+                  {SOURCE_BADGE[overview.dataSource].text}
                 </Badge>
               )}
             </div>
@@ -146,15 +182,23 @@ export function App() {
               </a>
             ))}
           </nav>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status" className="text-muted-foreground text-xs empty:hidden">
+              {notice}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={refreshing || loading}
+            >
               <RefreshCw data-icon="inline-start" className={refreshing ? 'animate-spin' : ''} />
               {refreshing ? '갱신 중...' : '새로고침'}
             </Button>
             <Button
               variant="outline"
               size="icon"
-              onClick={() => setDark((prev) => !prev)}
+              onClick={toggleDark}
               aria-label="테마 전환"
             >
               {dark ? <Sun /> : <Moon />}
@@ -162,16 +206,23 @@ export function App() {
           </div>
         </header>
 
-        {error && (
+        {error && overview && (
           <Alert variant="risk">
-            <AlertTitle>백엔드 연결 확인 필요</AlertTitle>
+            <AlertTitle>새로고침 실패 · 이전 화면 유지</AlertTitle>
             <AlertDescription>
               {error} — Spring 백엔드가 8080 포트에서 실행 중인지 확인해 주세요.
             </AlertDescription>
           </Alert>
         )}
 
-        {loading || !overview ? (
+        {!overview && !loading ? (
+          <ErrorNotice
+            title="지표를 불러오지 못했습니다"
+            message={`${error ?? '응답이 비어 있습니다.'} — 백엔드가 실행 중인지 확인한 뒤 다시 시도해 주세요.`}
+            onRetry={retryAll}
+            className="bg-card min-h-72 rounded-xl border shadow-xs"
+          />
+        ) : !overview ? (
           <div className="flex flex-col gap-4">
             <Skeleton className="h-72 w-full" />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -188,6 +239,8 @@ export function App() {
                 overview={overview}
                 history={history}
                 historyLoading={historyLoading}
+                historyError={historyError}
+                onRetryHistory={reloadHistory}
                 range={range}
                 onRangeChange={setRange}
                 selectedKey={selectedKey}
@@ -195,13 +248,17 @@ export function App() {
                 onOpenHelp={setActiveHelp}
               />
             ) : overview.simulator ? (
-              <SimulatorPage
-                simulator={overview.simulator}
-                asOf={summarizeAsOf(overview)}
-                steps={steps}
-                onStepsChange={setSteps}
-                onOpenHelp={setActiveHelp}
-              />
+              <ChunkBoundary>
+                <Suspense fallback={<Skeleton className="h-[40rem] w-full rounded-xl" />}>
+                  <SimulatorPage
+                    simulator={overview.simulator}
+                    asOf={summarizeAsOf(overview)}
+                    steps={steps}
+                    onStepsChange={setSteps}
+                    onOpenHelp={setActiveHelp}
+                  />
+                </Suspense>
+              </ChunkBoundary>
             ) : (
               <Alert>
                 <AlertTitle>시뮬레이터 데이터가 없습니다</AlertTitle>
@@ -212,8 +269,7 @@ export function App() {
             <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
               <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · OECD · CNN Fear &amp; Greed</span>
               <span className="tabular-nums">
-                마지막 갱신 (KST):{' '}
-                {new Date(overview.generatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}
+                {formatRefreshStatus(overview.refresh)} (KST)
               </span>
             </footer>
           </>

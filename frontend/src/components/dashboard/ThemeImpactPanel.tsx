@@ -174,7 +174,7 @@ function ThemeCard({ item, match, onOpenHelp, onSelectChartKey }: ThemeCardProps
           className="shrink-0"
         >
           {match ? '실제' : '현재'} {item.changePeriod ?? '1D'}{' '}
-          <DirectionalChange change={item.change1DLabel} />
+          {item.demo ? '-' : <DirectionalChange change={item.change1DLabel} />}
         </span>
       </div>
 
@@ -189,7 +189,8 @@ function ThemeCard({ item, match, onOpenHelp, onSelectChartKey }: ThemeCardProps
         <div className="text-muted-foreground flex items-center justify-between gap-2 text-[11px]">
           <span className="truncate">{item.topFactor}</span>
           <span className="shrink-0 tabular-nums">
-            {`MA20 ${item.ma20GapPct >= 0 ? '+' : ''}${item.ma20GapPct.toFixed(1)}%`}
+            MA20{' '}
+            {item.demo ? '-' : `${item.ma20GapPct >= 0 ? '+' : ''}${item.ma20GapPct.toFixed(1)}%`}
           </span>
         </div>
       )}
@@ -250,7 +251,7 @@ export function ThemeImpactPanel({
               aria-pressed={group === tab.group}
               onClick={() => setGroup(tab.group)}
               className={cn(
-                'rounded-md px-3 py-1 text-xs font-bold tabular-nums transition-colors',
+                'focus-visible:ring-ring rounded-md px-3 py-1 text-xs font-bold outline-none focus-visible:ring-2 tabular-nums transition-colors',
                 group === tab.group
                   ? 'bg-slate-900 text-white dark:bg-blue-600'
                   : 'text-muted-foreground hover:text-foreground'

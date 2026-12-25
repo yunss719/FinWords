@@ -69,28 +69,34 @@ export function ReactionStatusList({
 
       <ul className="grid grid-cols-1 gap-x-8 gap-y-2.5 lg:grid-cols-2">
         {reactions.map((r) => {
-          const tone = TONES[r.signal]
+          // 미수집이면 샘플 값으로 매긴 색·방향을 쓰지 않습니다.
+          const collected = r.asOfDate !== null
+          const tone = TONES[collected ? r.signal : 'NEUTRAL']
           const label = LABELS[r.id] ?? r.label
           return (
             <li
               key={r.id}
-              title={`${r.signalText} · ${r.signalRule} (직전 변화 ${r.changeLabel})`}
+              title={
+                collected
+                  ? `${r.signalText} · ${r.signalRule} (직전 변화 ${r.changeLabel})`
+                  : '실데이터를 받지 못했습니다'
+              }
               className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,13rem)_3.5rem_minmax(0,1fr)_auto]"
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <span
                   role="img"
-                  aria-label={r.signalText}
+                  aria-label={collected ? r.signalText : '미수집'}
                   className={cn('size-2.5 shrink-0 rounded-full', tone.marker)}
                 />
                 <SelectableLabel label={label} onSelect={() => onSelectChartKey(r.indicatorKey)} />
                 <HelpButton label={label} onClick={() => onOpenHelp(r.help)} />
               </div>
               <span className="text-right text-sm font-bold tabular-nums">
-                {r.asOfDate ? r.formattedValue : '-'}
+                {collected ? r.formattedValue : '-'}
               </span>
               <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
-                {r.asOfDate ? (
+                {collected ? (
                   <PositionTrack
                     position={r.percentile1Y}
                     markerClassName={tone.marker}
@@ -102,9 +108,11 @@ export function ReactionStatusList({
               </div>
               <span className="flex items-center gap-1">
                 <CachedBadge cached={r.cached} fetchedAt={r.fetchedAt} />
-                <span className="bg-secondary rounded-md border px-2 py-0.5 text-xs font-bold">
-                  {r.statusText}
-                </span>
+                {collected && (
+                  <span className="bg-secondary rounded-md border px-2 py-0.5 text-xs font-bold">
+                    {r.statusText}
+                  </span>
+                )}
               </span>
             </li>
           )

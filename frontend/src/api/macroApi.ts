@@ -18,9 +18,13 @@ export async function refreshOverview(): Promise<MarketOverviewResponse> {
   return res.json() as Promise<MarketOverviewResponse>
 }
 
-export async function fetchHistory(key: string, range: string): Promise<HistoryResponse> {
+export async function fetchHistory(
+  key: string,
+  range: string,
+  signal?: AbortSignal
+): Promise<HistoryResponse> {
   const params = new URLSearchParams({ key, range })
-  const res = await fetch(`${API_BASE}/history?${params.toString()}`)
+  const res = await fetch(`${API_BASE}/history?${params.toString()}`, { signal })
   if (!res.ok) {
     throw new Error(`History API error: ${res.status}`)
   }

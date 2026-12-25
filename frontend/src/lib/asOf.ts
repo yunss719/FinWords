@@ -1,4 +1,4 @@
-import type { MarketOverviewResponse } from '@/types/macro'
+import type { MarketOverviewResponse, RefreshStatus } from '@/types/macro'
 
 export type Cadence = '일간' | '주간' | '월간'
 
@@ -39,8 +39,8 @@ export interface AsOfSummary {
   cachedCount: number
 }
 
-/** ISO 시각 문자열을 KST "12/23 09:30 수집" 형식으로 바꿉니다. */
-export function formatFetchedAt(iso?: string | null): string {
+/** ISO 시각 문자열을 KST "12/23 09:30" 형식으로 바꿉니다. */
+export function formatKst(iso?: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
@@ -50,10 +50,28 @@ export function formatFetchedAt(iso?: string | null): string {
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23', // hour12: false는 자정을 24시로 적습니다.
   })
   const map = Object.fromEntries(fmt.formatToParts(d).map((p) => [p.type, p.value]))
-  return `${map.month}/${map.day} ${map.hour}:${map.minute} 수집`
+  return `${map.month}/${map.day} ${map.hour}:${map.minute}`
+}
+
+export function formatFetchedAt(iso?: string | null): string {
+  const time = formatKst(iso)
+  return time && `${time} 수집`
+}
+
+/** 예: "마지막 수집 12/24 09:30 · 최근 시도 12/25 16:30 실패". 시도가 성공했으면 수집 시각만 적습니다. */
+export function formatRefreshStatus({ attemptedAt, lastSuccessAt, succeeded }: RefreshStatus): string {
+  const success = lastSuccessAt ? `마지막 수집 ${formatKst(lastSuccessAt)}` : '수집 이력 없음'
+  return succeeded ? success : `${success} · 최근 시도 ${formatKst(attemptedAt)} 실패`
+}
+
+/** 새로고침 직후 버튼 옆에 잠시 보여 줄 안내. 새로 받았으면 빈 문자열입니다. */
+export function refreshNotice({ skipped, succeeded, cached }: RefreshStatus): string {
+  if (succeeded) return skipped ? '방금 갱신됨 · 최신 캐시 유지' : ''
+  if (skipped) return '방금 시도함 · 1분 뒤 다시 시도해 주세요'
+  return cached ? '새로 받지 못해 이전 값을 유지합니다' : '아직 수집한 자료가 없습니다'
 }
 
 /** 화면에 쓰인 모든 지표의 기준일을 발표 주기별 범위로 요약합니다. */

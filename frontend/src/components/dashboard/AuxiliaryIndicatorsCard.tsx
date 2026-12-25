@@ -1,5 +1,5 @@
-import { HelpCircle } from 'lucide-react'
 import { AsOfDate, badgeVariant, CachedBadge, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
+import { HelpButton, SELECTED_ROW, SelectableLabel } from '@/components/dashboard/SectionTitle'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { cadenceOf } from '@/lib/asOf'
@@ -27,28 +27,22 @@ export function AuxiliaryIndicatorsCard({ items, selectedKey, onSelect, onOpenHe
         {items.map((item) => (
           <div
             key={item.key}
-            onClick={() => hasChart(item) && onSelect(item.key)}
             className={cn(
-              'flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
-              hasChart(item) && 'hover:bg-accent cursor-pointer',
-              selectedKey === item.key && 'bg-accent'
+              'relative flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
+              hasChart(item) && 'hover:bg-accent/60',
+              selectedKey === item.key && SELECTED_ROW
             )}
           >
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex items-center gap-1">
-                <span className="truncate text-sm font-medium">{item.label}</span>
+                <SelectableLabel
+                  label={item.label}
+                  selected={hasChart(item) ? selectedKey === item.key : undefined}
+                  stretched
+                  onSelect={hasChart(item) ? () => onSelect(item.key) : undefined}
+                />
                 {item.help && (
-                  <button
-                    type="button"
-                    aria-label={`${item.label} 도움말`}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onOpenHelp(item.help!)
-                    }}
-                    className="text-muted-foreground hover:text-foreground inline-flex shrink-0 items-center"
-                  >
-                    <HelpCircle className="size-3.5" />
-                  </button>
+                  <HelpButton label={item.label} onClick={() => onOpenHelp(item.help!)} />
                 )}
               </div>
               <span className="text-muted-foreground truncate text-xs">{item.description}</span>
@@ -62,7 +56,7 @@ export function AuxiliaryIndicatorsCard({ items, selectedKey, onSelect, onOpenHe
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {item.demo ? (
-                <div className="text-sm font-bold tabular-nums">-</div>
+                <span className="text-muted-foreground text-xs">미수집</span>
               ) : (
                 <>
                   <div className="text-right">

@@ -35,11 +35,18 @@ export function DirectionalChange({ change }: { change: string }) {
   )
 }
 
+/** 백엔드가 월물 교체일의 변화량 자리에 보내는 문구 */
+const CONTRACT_ROLLED = '월물 교체'
+
 /** 변화량과, 중간 관측이 빠졌을 때의 실제 비교 대상 */
 export function ChangeValue({ changeLabel }: { changeLabel: string }) {
   const { change, period } = splitChangeLabel(changeLabel)
+  const title =
+    changeLabel === CONTRACT_ROLLED
+      ? '선물 월물이 바뀐 날이라 전일과의 가격 차이를 실제 등락으로 보지 않습니다'
+      : period && `변화 기준: ${period}`
   return (
-    <span title={period ? `변화 기준: ${period}` : undefined}>
+    <span title={title || undefined}>
       <DirectionalChange change={change} />
       <SkippedComparison changeLabel={changeLabel} />
     </span>
@@ -106,7 +113,7 @@ export function CachedBadge({
     <span
       title={`최신 호출이 실패해 캐싱된 데이터를 표시 중입니다. (마지막 정상 수집: ${full} KST)`}
       className={cn(
-        'inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-amber-800 tabular-nums dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-200',
+        'relative inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-amber-800 tabular-nums dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-200',
         className
       )}
     >
@@ -115,7 +122,7 @@ export function CachedBadge({
   )
 }
 
-/** 현재값 · 변화량 · 기준일 (+ 캐시 시 수집 일시) */
+/** 현재값 · 변화량 · 기준일 (+ 캐시 시 수집 일시). 미수집이면 샘플 값을 보여 주지 않습니다. */
 export function IndicatorMeta({
   value,
   changeLabel,
@@ -129,6 +136,7 @@ export function IndicatorMeta({
   cached?: boolean
   fetchedAt?: string | null
 }) {
+  if (asOfDate === null) return <AsOfDate date={null} className="text-xs" />
   return (
     <span className="inline-flex flex-wrap items-center gap-1 text-xs whitespace-nowrap">
       <span className="text-foreground text-[13px] font-bold tabular-nums">{value}</span>

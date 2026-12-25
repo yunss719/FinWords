@@ -1,7 +1,7 @@
 import { AsOfDate, CachedBadge, Dot } from '@/components/dashboard/IndicatorMeta'
 import { HelpButton } from '@/components/dashboard/SectionTitle'
 import { cadenceOf } from '@/lib/asOf'
-import { scaleRange, stepBadge, stepOption } from '@/lib/simulatorSteps'
+import { scaleRange, stepBadge, stepOption, stepValues } from '@/lib/simulatorSteps'
 import type { StepScale } from '@/lib/simulatorSteps'
 import { cn } from '@/lib/utils'
 import type { IndicatorHelp, SimulatorFactor } from '@/types/macro'
@@ -16,10 +16,9 @@ interface StepSliderProps {
 
 export function StepSlider({ driver, scale, value, onChange, onOpenHelp }: StepSliderProps) {
   const { min, max } = scaleRange(scale)
-  const current = Number(driver.formattedValue.replace(/[^0-9.-]/g, ''))
   const badge = stepBadge(scale, value)
   const { detail } = stepOption(scale, value)
-  const projected = scale.project(current, value)
+  const { baseline, projected } = stepValues(scale, driver, value)
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -45,7 +44,7 @@ export function StepSlider({ driver, scale, value, onChange, onOpenHelp }: StepS
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
         <span className="inline-flex items-baseline gap-1.5 tabular-nums">
           <span className="text-muted-foreground">{scale.basis}</span>
-          <span className="font-semibold">{scale.baselineText ?? driver.formattedValue}</span>
+          <span className="font-semibold">{baseline}</span>
           <span aria-label="가정 후" className="text-muted-foreground">
             →
           </span>
@@ -61,7 +60,7 @@ export function StepSlider({ driver, scale, value, onChange, onOpenHelp }: StepS
         <span className="text-muted-foreground inline-flex items-baseline gap-1 text-[11px] tabular-nums">
           {scale.baselineText && (
             <>
-              <span>불확실성 지수 {driver.formattedValue}</span>
+              <span>불확실성 지수{driver.asOfDate !== null && ` ${driver.formattedValue}`}</span>
               <Dot />
             </>
           )}

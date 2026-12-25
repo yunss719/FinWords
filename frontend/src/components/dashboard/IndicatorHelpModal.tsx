@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ArrowDownRight, ArrowUpRight, BookOpen, GitBranch, TrendingUp, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,37 +11,37 @@ interface IndicatorHelpModalProps {
   onClose: () => void
 }
 
+/**
+ * 네이티브 모달 dialog라 포커스 이동·가두기, Escape 닫기, 닫은 뒤 원래 버튼으로 포커스 복원을 브라우저가 처리합니다.
+ * 복원은 close()를 거쳐야 일어나므로 닫을 때 바로 onClose를 부르지 않고 close 이벤트를 기다립니다.
+ */
 export function IndicatorHelpModal({ help, onClose }: IndicatorHelpModalProps) {
+  const ref = useRef<HTMLDialogElement>(null)
+
   useEffect(() => {
-    if (!help) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [help, onClose])
+    if (help && !ref.current?.open) ref.current?.showModal()
+  }, [help])
 
   if (!help) return null
+  const close = () => ref.current?.close()
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={ref}
       aria-label={help.title}
-      className="fixed inset-0 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      onClick={onClose}
+      onClose={onClose}
+      // 카드가 dialog를 가득 채우므로 dialog 자신이 눌린 것은 배경을 누른 것입니다.
+      onClick={(e) => e.target === e.currentTarget && close()}
+      className="text-foreground z-50 m-auto w-[calc(100%-2rem)] max-w-lg bg-transparent backdrop:bg-black/50 backdrop:backdrop-blur-[1px]"
     >
-      <Card
-        className="max-h-[85vh] w-full max-w-lg overflow-y-auto shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <Card className="max-h-[85vh] overflow-y-auto overscroll-contain shadow-lg">
         <CardHeader className="gap-2">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2">
               <BookOpen className="text-muted-foreground size-4 shrink-0" />
               <CardTitle className="text-base">{help.title}</CardTitle>
             </div>
-            <Button variant="ghost" size="icon" onClick={onClose} aria-label="도움말 닫기">
+            <Button variant="ghost" size="icon" onClick={close} aria-label="도움말 닫기">
               <X />
             </Button>
           </div>
@@ -91,6 +91,6 @@ export function IndicatorHelpModal({ help, onClose }: IndicatorHelpModalProps) {
           </div>
         </CardContent>
       </Card>
-    </div>
+    </dialog>
   )
 }

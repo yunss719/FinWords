@@ -11,6 +11,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ErrorNotice } from '@/components/ui/error-notice'
 import { Skeleton } from '@/components/ui/separator'
 import type { HistoryResponse } from '@/types/macro'
 
@@ -19,6 +20,9 @@ const RANGES = ['1M', '3M', '6M', '1Y'] as const
 interface TrendChartCardProps {
   history: HistoryResponse | null
   loading: boolean
+  /** 시계열 요청이 실패했을 때의 안내 문구 */
+  error: string | null
+  onRetry: () => void
   range: string
   onRangeChange: (nextRange: string) => void
 }
@@ -90,7 +94,14 @@ function fmtStat(v: number): string {
     : v.toFixed(2)
 }
 
-export function TrendChartCard({ history, loading, range, onRangeChange }: TrendChartCardProps) {
+export function TrendChartCard({
+  history,
+  loading,
+  error,
+  onRetry,
+  range,
+  onRangeChange,
+}: TrendChartCardProps) {
   const { yAxis, stats } = useMemo(() => {
     const pts = history?.points ?? []
     if (!pts.length || history?.demo) return { yAxis: null, stats: null }
@@ -130,6 +141,7 @@ export function TrendChartCard({ history, loading, range, onRangeChange }: Trend
                 key={r}
                 variant={range === r ? 'secondary' : 'ghost'}
                 size="sm"
+                aria-pressed={range === r}
                 onClick={() => onRangeChange(r)}
                 className={range === r ? 'bg-background h-7 px-2.5 shadow-xs' : 'h-7 px-2.5'}
               >
@@ -143,8 +155,15 @@ export function TrendChartCard({ history, loading, range, onRangeChange }: Trend
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {loading || !history ? (
+        {loading ? (
           <Skeleton className="h-64 w-full" />
+        ) : error || !history ? (
+          <ErrorNotice
+            title="차트를 불러오지 못했습니다"
+            message={error ?? '시계열 응답이 비어 있습니다.'}
+            onRetry={onRetry}
+            className="h-64"
+          />
         ) : history.demo || history.points.length === 0 ? (
           <p className="text-muted-foreground flex h-64 items-center justify-center text-sm">
             {history.demo

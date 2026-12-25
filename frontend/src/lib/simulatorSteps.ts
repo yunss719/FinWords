@@ -1,4 +1,4 @@
-import type { SimulatorPreset } from '@/types/macro'
+import type { SimulatorFactor, SimulatorPreset } from '@/types/macro'
 
 export type StepValues = Record<string, number>
 
@@ -146,6 +146,22 @@ export const STEP_SCALES: Record<string, StepScale> = {
     project: (current, delta) =>
       current + delta < 9 ? '9.0 수준' : (current + delta).toFixed(1),
   },
+}
+
+/** 막대 위에 적을 현재 값과 가정한 값. 미수집이면 샘플 값을 현재 값처럼 보이지 않게 변화량만 적습니다. */
+export function stepValues(
+  scale: StepScale,
+  driver: Pick<SimulatorFactor, 'asOfDate' | 'formattedValue'>,
+  value: number
+): { baseline: string; projected: string } {
+  if (!scale.baselineText && driver.asOfDate === null) {
+    return { baseline: '미수집', projected: value ? scale.formatDelta(value) : '변화 없음' }
+  }
+  const current = Number(driver.formattedValue.replace(/[^0-9.-]/g, ''))
+  return {
+    baseline: scale.baselineText ?? driver.formattedValue,
+    projected: scale.project(current, value),
+  }
 }
 
 export function scaleRange(scale: StepScale) {

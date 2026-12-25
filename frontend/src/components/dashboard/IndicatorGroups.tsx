@@ -5,7 +5,7 @@ import {
   ChangeValue,
   Dot,
 } from '@/components/dashboard/IndicatorMeta'
-import { HelpButton, SelectableLabel } from '@/components/dashboard/SectionTitle'
+import { HelpButton, SELECTED_ROW, SelectableLabel } from '@/components/dashboard/SectionTitle'
 import { Badge } from '@/components/ui/badge'
 import { cadenceOf } from '@/lib/asOf'
 import { fmtSigned } from '@/lib/macroEngine'
@@ -38,7 +38,7 @@ function IndicatorRow({
       onClick={() => onSelect(item.key)}
       className={cn(
         'hover:bg-accent/60 flex cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 transition-colors',
-        selected && 'bg-accent ring-primary/40 ring-1'
+        selected && SELECTED_ROW
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -47,7 +47,11 @@ function IndicatorRow({
           // 이름·도움말 버튼은 스스로 동작하므로 행 클릭과 겹치지 않게 합니다.
           onClick={(e) => e.stopPropagation()}
         >
-          <SelectableLabel label={item.label} onSelect={() => onSelect(item.key)} />
+          <SelectableLabel
+            label={item.label}
+            selected={selected}
+            onSelect={() => onSelect(item.key)}
+          />
           {item.help && <HelpButton label={item.label} onClick={() => onOpenHelp(item.help!)} />}
         </div>
         {!item.demo && <Badge variant={badgeVariant(item.signal)}>{item.signalText}</Badge>}

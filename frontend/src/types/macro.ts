@@ -62,6 +62,8 @@ export interface RegimeAssessment {
   tone: SignalLevel
   riskScore: number
   keyDrivers: string[]
+  /** 판정에 쓰는 지표 중 실제로 수집한 비중(%) */
+  coveragePct: number
 }
 
 /** 원인 점수를 만든 자료 하나 */
@@ -76,6 +78,8 @@ export interface ShockComponent {
   decayWeight: number
   rawScore: number
   effectiveScore: number
+  /** 점수에서 뺀 이유. 반영했으면 null */
+  excludedReason?: string | null
 }
 
 export interface SimulatorFactor {
@@ -158,9 +162,22 @@ export interface SimulatorPayload {
   presets: SimulatorPreset[]
 }
 
+export interface RefreshStatus {
+  /** 마지막 수집 시도 시각 */
+  attemptedAt: string
+  /** 하나라도 실제로 수집한 마지막 시각. 없으면 null */
+  lastSuccessAt: string | null
+  succeeded: number
+  cached: number
+  missing: number
+  /** 직전 수집 직후라 재수집을 건너뛴 응답인지 */
+  skipped: boolean
+}
+
 export interface MarketOverviewResponse {
   generatedAt: string
-  dataSource: 'LIVE' | 'PARTIAL' | 'DEMO'
+  dataSource: 'LIVE' | 'PARTIAL' | 'CACHED' | 'DEMO'
+  refresh: RefreshStatus
   regime: RegimeAssessment
   coreIndicators: IndicatorSnapshot[]
   auxiliaryIndicators: IndicatorSnapshot[]
