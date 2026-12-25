@@ -8,11 +8,18 @@ services:
       - TZ=Asia/Seoul
       - FRED_API_KEY=${FRED_API_KEY:-}
       - SERVER_PORT=8080
-      - MACRO_REFRESH_CRON=${MACRO_REFRESH_CRON:-0 */30 * * * *}
+      - MACRO_REFRESH_CRON=${MACRO_REFRESH_CRON:-0 30 6,7,9,16,22 * * MON-SAT}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       - JAVA_TOOL_OPTIONS=-Xmx512m -Xms128m -Duser.timezone=Asia/Seoul
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    # 첫 수집이 끝나야 포트가 열립니다. 외부 API가 모두 느린 날까지 감안해 시작 유예를 넉넉히 둡니다.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
 
   frontend:
     build:
@@ -20,7 +27,8 @@ services:
     container_name: finwords-macro-frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     environment:
       - TZ=Asia/Seoul
     ports:
