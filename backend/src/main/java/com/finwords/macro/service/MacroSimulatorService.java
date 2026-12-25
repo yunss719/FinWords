@@ -36,10 +36,18 @@ public class MacroSimulatorService {
     ) {}
 
     /** 연쇄 반응 한 축의 현재 상태: 위치(1년 백분위), 방향(직전 변화), 절대 위험 기준 */
-    record ReactionState(int percentile1Y, SeriesMath.Direction direction, MacroThresholds.Signal signal) {
+    record ReactionState(
+            int percentile1Y, SeriesMath.Direction direction, MacroThresholds.Signal signal, String excludedReason) {
+
+        ReactionState(int percentile1Y, SeriesMath.Direction direction, MacroThresholds.Signal signal) {
+            this(percentile1Y, direction, signal, null);
+        }
 
         /** 직전 변화 방향 배지. 고점·저점 위치는 아래 1년 막대가 보여 주므로 방향만 간결히 적습니다. */
         String statusText() {
+            if (excludedReason != null) {
+                return excludedReason;
+            }
             return switch (direction) {
                 case UP -> "상승";
                 case DOWN -> "하락";

@@ -81,7 +81,8 @@ class MacroRegimeServiceTest {
                 .isEqualTo("RECESSION_RISK");
         // 경색 기준은 하나도 넘지 않지만 전반이 나쁜 경우
         RegimeAssessment broad = assess(new EnumMap<>(Map.of(
-                Factor.REAL_YIELD, 3.0, Factor.CORE_PCE, 4.0, Factor.CPI, 4.5, Factor.VIX, 24.0)));
+                Factor.REAL_YIELD, 3.0, Factor.CORE_PCE, 4.0, Factor.CPI, 4.5, Factor.VIX, 24.0,
+                Factor.CREDIT, 3.7, Factor.FINANCIAL_CONDITIONS, -0.05, Factor.BOND_VOLATILITY, 99.0)));
         assertThat(broad.code()).isEqualTo("RECESSION_RISK");
         assertThat(broad.summary()).startsWith("여러 지표의 부담이 동시에 높습니다.");
     }
@@ -115,6 +116,48 @@ class MacroRegimeServiceTest {
         RegimeAssessment none = assess(new EnumMap<>(Factor.class));
         assertThat(none.code()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(none.riskScore()).isZero();
+    }
+
+    @Test
+    void tooFewInputsWithholdTheRegime() {
+        // 금리·물가·신용만으로는 핵심 축이 모두 있어도 수집률이 34%입니다.
+        RegimeAssessment few = assess(new EnumMap<>(Map.of(
+                Factor.REAL_YIELD, 1.5, Factor.CORE_PCE, 2.0, Factor.CREDIT, 3.0)));
+        assertThat(few.code()).isEqualTo("INSUFFICIENT_DATA");
+        assertThat(few.title()).isEqualTo("판정 보류");
+        assertThat(few.tone()).isEqualTo("NEUTRAL");
+        assertThat(few.coveragePct()).isEqualTo(34);
+        assertThat(assess(RECENT_2026_12_23).coveragePct()).isEqualTo(96); // CNN만 빠짐
+    }
+
+    @Test
+    void missingTwoCoreAxesWithholdsTheRegimeEvenWithHighCoverage() {
+        Map<Factor, Double> oneMissing = with(CALM_2026_02_10, Factor.CORE_PCE, null);
+        assertThat(assess(oneMissing).code()).isNotEqualTo("INSUFFICIENT_DATA");
+        RegimeAssessment two = assess(with(oneMissing, Factor.REAL_YIELD, null));
+        assertThat(two.coveragePct()).isGreaterThanOrEqualTo(MacroRegimeService.MIN_COVERAGE_PCT);
+        assertThat(two.code()).isEqualTo("INSUFFICIENT_DATA");
+    }
+
+    @Test
+    void withheldRegimeStillShowsTheCreditWarning() {
+        RegimeAssessment r = assess(new EnumMap<>(Map.of(Factor.CREDIT, 4.8)));
+        assertThat(r.code()).isEqualTo("INSUFFICIENT_DATA");
+        assertThat(r.keyDrivers().get(0)).isEqualTo("경색 신호: 하이일드 스프레드 4.80%");
+        assertThat(r.summary()).contains("하이일드 스프레드 4.80%");
+    }
+
+    @Test
+    void stressNeverDividesByZero() {
+        assertThat(MacroRegimeService.stress(5, 3, 3)).isZero();
+        assertThat(MacroRegimeService.stress(3, 3, 3)).isZero();
+        assertThat(MacroRegimeService.stress(Double.NaN, 1, 3)).isZero();
+        assertThat(MacroRegimeService.stress(2, 1, 3)).isEqualTo(0.5);
+        assertThat(MacroRegimeService.stress(99.75, 100.5, 99.0)).isEqualTo(0.5); // 낮을수록 나쁜 지표
+        // 무역 분포가 모두 0이어도 점수가 NaN이 되지 않습니다.
+        RegimeAssessment flat = service.assess(
+                new Inputs(CALM_2026_02_10, new MacroThresholds.TradeBands(0, 0), 1.0));
+        assertThat(flat.riskScore()).isBetween(0, 100);
     }
 
     @Test

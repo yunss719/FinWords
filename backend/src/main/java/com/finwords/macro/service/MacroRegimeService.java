@@ -31,6 +31,12 @@ public class MacroRegimeService {
     /** 관세 부담은 발표 후 한 반감기(30일) 이내의 자료일 때만 국면 규칙에 씁니다. */
     private static final double FRESH_TRADE_WEIGHT = 0.5;
 
+    /** 판정에 필요한 최소 수집률(%). 가중치 기준입니다. */
+    static final int MIN_COVERAGE_PCT = 60;
+
+    /** 이 가운데 둘 이상을 확인하지 못하면 국면을 말하지 않습니다. */
+    private static final List<Factor> CORE_AXES = List.of(Factor.REAL_YIELD, Factor.CORE_PCE, Factor.CREDIT);
+
     private static final String TRADE_BURDEN = "관세";
 
     enum Factor {
@@ -86,13 +92,14 @@ public class MacroRegimeService {
     public RegimeAssessment assess(Inputs in) {
         List<Factor> missing = Arrays.stream(Factor.values()).filter(f -> in.get(f) == null).toList();
         List<Contribution> contributions = contributions(in);
-        if (contributions.isEmpty()) {
-            return new RegimeAssessment("INSUFFICIENT_DATA", "판정 보류",
-                    "국면 판정에 필요한 지표를 아직 수집하지 못했습니다.", "NEUTRAL", 0, List.of(exclusionNote(missing)));
-        }
-
+        double coverage = coverage(in);
+        int coveragePct = (int) Math.floor(coverage + 1e-9); // 59.9%가 60%로 보이지 않게 내림합니다.
         double score = contributions.stream().mapToDouble(Contribution::points).sum();
         int riskScore = (int) Math.round(score);
+        if (coverage < MIN_COVERAGE_PCT || CORE_AXES.stream().filter(missing::contains).count() >= 2) {
+            return insufficient(in, missing, riskScore, coveragePct);
+        }
+
         List<String> drivers = new ArrayList<>(contributions.stream()
                 .filter(c -> Math.round(c.points()) > 0)
                 .sorted(Comparator.comparingDouble(Contribution::points).reversed())
@@ -112,7 +119,7 @@ public class MacroRegimeService {
                     : "경색 신호: " + String.join(", ", squeeze) + ".";
             return new RegimeAssessment("RECESSION_RISK", "위험 회피 · 경계",
                     evidence + " 방어적 자산 배분과 현금 비중 점검이 필요한 구간입니다.",
-                    "RISK", riskScore, drivers);
+                    "RISK", riskScore, drivers, coveragePct);
         }
 
         List<Burden> burdens = burdens(in);
@@ -122,7 +129,7 @@ public class MacroRegimeService {
                     "기준을 넘은 부담: " + burdens.stream().map(Burden::evidence).collect(Collectors.joining(", "))
                             + ". 금리 인하 여력과 자산 가격 상단을 함께 누르는 구간입니다."
                             + (squeeze.isEmpty() ? " 신용·변동성 경색 신호는 없습니다." : " 경색 신호: " + squeeze.get(0) + "."),
-                    "WARNING", riskScore, drivers);
+                    "WARNING", riskScore, drivers, coveragePct);
         }
 
         // 관세만 높은 때는 금리·물가·신용·변동성이 실제로 안정이므로 국면을 막지 않고 문구로 알립니다.
@@ -131,7 +138,7 @@ public class MacroRegimeService {
             return new RegimeAssessment("GOLDILOCKS", "안정 · 성장",
                     "금리·물가·신용·변동성이 모두 안정 범위 안에 있어 위험자산에 우호적인 구간입니다."
                             + (burdens.isEmpty() ? "" : " 다만 " + burdens.get(0).evidence() + " 수준은 높습니다."),
-                    "POSITIVE", riskScore, drivers);
+                    "POSITIVE", riskScore, drivers, coveragePct);
         }
 
         String single = Stream.concat(burdens.stream().map(Burden::evidence), squeeze.stream())
@@ -139,7 +146,30 @@ public class MacroRegimeService {
         return new RegimeAssessment("REFLATION", "중립 · 혼조",
                 (single.isEmpty() ? "뚜렷한 위험 신호는 없지만" : "부담 신호가 일부에 그치고(" + single + ")")
                         + " 지표별 온도 차가 있어 금리 방향과 경기 흐름을 함께 확인해야 합니다.",
-                "NEUTRAL", riskScore, drivers);
+                "NEUTRAL", riskScore, drivers, coveragePct);
+    }
+
+    /** 자료가 모자라면 국면 이름은 붙이지 않되, 실제로 확인한 경색·부담 신호는 숨기지 않습니다. */
+    private static RegimeAssessment insufficient(
+            Inputs in, List<Factor> missing, int riskScore, int coveragePct) {
+        List<String> squeeze = squeezeSignals(in);
+        List<String> drivers = new ArrayList<>();
+        squeeze.forEach(s -> drivers.add("경색 신호: " + s));
+        burdens(in).forEach(b -> drivers.add("부담 신호: " + b.evidence()));
+        drivers.add(exclusionNote(missing));
+        String summary = coveragePct == 0
+                ? "국면 판정에 필요한 지표를 아직 수집하지 못했습니다."
+                : "판정에 쓰는 지표의 " + coveragePct + "%만 수집했거나 금리·물가·신용 중 둘 이상이 빠져 국면을 판정하지 않습니다."
+                        + (squeeze.isEmpty() ? "" : " 다만 수집된 자료에 경색 신호가 있습니다: "
+                                + String.join(", ", squeeze) + ".");
+        return new RegimeAssessment(
+                "INSUFFICIENT_DATA", "판정 보류", summary, "NEUTRAL", riskScore, drivers, coveragePct);
+    }
+
+    private static double coverage(Inputs in) {
+        double total = Arrays.stream(Factor.values()).mapToDouble(f -> f.weight).sum();
+        return 100 * Arrays.stream(Factor.values())
+                .filter(f -> in.get(f) != null).mapToDouble(f -> f.weight).sum() / total;
     }
 
     /** 수집된 지표별 점수. 모두 더하면 0~100의 종합 스트레스가 됩니다. */
@@ -162,7 +192,14 @@ public class MacroRegimeService {
     private static double stress(Factor f, Inputs in) {
         double calm = f == Factor.TRADE ? in.tradeBands().elevated() : f.calm;
         double stressed = f == Factor.TRADE ? in.tradeBands().alert() * 1.5 : f.stressed;
-        return Math.max(0, Math.min(1, (in.get(f) - calm) / (stressed - calm)));
+        // 무역은 분포에서 가져온 경계라 뒤집히거나 겹칠 수 있습니다. 그때는 판단 기준이 없는 것으로 봅니다.
+        return f == Factor.TRADE && stressed <= calm ? 0 : stress(in.get(f), calm, stressed);
+    }
+
+    /** 평온 값은 0, 스트레스 값은 1. 낮을수록 나쁜 지표는 calm이 stressed보다 큽니다. 두 값이 같으면 0입니다. */
+    static double stress(double value, double calm, double stressed) {
+        double ratio = (value - calm) / (stressed - calm);
+        return Double.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
     }
 
     /** 신용·유동성·고용·주식 변동성·채권 변동성 경색 신호. 둘 이상 겹치면 위험 회피 국면입니다. */

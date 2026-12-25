@@ -1,5 +1,6 @@
 package com.finwords.macro.client;
 
+import com.finwords.macro.config.CorsConfig;
 import com.finwords.macro.config.MacroProperties;
 import com.finwords.macro.model.IndicatorPoint;
 import java.net.URI;
@@ -13,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -33,12 +33,9 @@ public class OecdCliClient {
         this.baseUrl = properties.oecd() != null && properties.oecd().baseUrl() != null
                 ? properties.oecd().baseUrl()
                 : "https://sdmx.oecd.org/public/rest";
-        // 응답이 느린 날에도 서버 기동과 전체 갱신이 멈추지 않도록 제한 시간을 둡니다.
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(5));
-        requestFactory.setReadTimeout(Duration.ofSeconds(20));
         this.restClient = builder
-                .requestFactory(requestFactory)
+                // OECD는 응답이 느린 날이 잦아 공통값(10초)보다 오래 기다립니다.
+                .requestFactory(CorsConfig.requestFactory(Duration.ofSeconds(5), Duration.ofSeconds(20)))
                 .defaultHeader("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
                 .build();
     }

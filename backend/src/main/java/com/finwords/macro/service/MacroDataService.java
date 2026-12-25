@@ -9,6 +9,7 @@ import com.finwords.macro.model.IndicatorDetail;
 import com.finwords.macro.model.IndicatorPoint;
 import com.finwords.macro.model.IndicatorSnapshot;
 import com.finwords.macro.model.MarketOverviewResponse;
+import com.finwords.macro.model.RefreshStatus;
 import com.finwords.macro.model.RegimeAssessment;
 import com.finwords.macro.model.ShockComponent;
 import com.finwords.macro.model.SimulatorPayload;
@@ -27,12 +28,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
 public class MacroDataService {
+
+    private static final Logger log = LoggerFactory.getLogger(MacroDataService.class);
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final DateTimeFormatter ISO_KST = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
@@ -40,6 +50,23 @@ public class MacroDataService {
 
     /** 월 1회 갱신되는 OECD 자료는 호출 제한(시간당 60회)을 피하려고 하루 몇 번만 다시 받습니다. */
     private static final long OECD_REFETCH_MS = 6 * 60 * 60_000L;
+
+    /** 외부 서버에 부담을 주지 않으면서 느린 응답이 줄줄이 밀리지 않을 정도의 동시 요청 수 */
+    private static final int FETCH_THREADS = 6;
+
+    static final String NOT_COLLECTED = "미수집";
+    static final String CONTRACT_ROLLED = "월물 교체";
+
+    private static final List<String> FRED_SERIES = List.of(
+            "DGS10", "DGS2", "DFEDTARU", "DFII10", "T10Y2Y", "T10YIE", "BAMLH0A0HYM2", "NFCI", "ICSA");
+
+    /** 전년비·3개월 평균을 계산하느라 더 길게 받는 월간 지표 */
+    private static final List<String> DERIVED_FRED_SERIES = List.of("CPIAUCSL", "PCEPILFE", "UNRATE", "PAYEMS");
+
+    private static final List<String> FUTURES = List.of("BZ=F", "GC=F", "HG=F");
+
+    private static final List<String> YAHOO_SYMBOLS = List.of(
+            "^GSPC", "^IXIC", "^KS11", "^SOX", "^VIX", "^MOVE", "DX-Y.NYB", "KRW=X", "JPY=X", "CNY=X", "RSP", "SPY");
 
     private static final Map<String, Double> THEME_ETF_DEFAULTS = new LinkedHashMap<>();
 
@@ -84,6 +111,11 @@ public class MacroDataService {
     private final Map<String, Boolean> liveFlag = new ConcurrentHashMap<>();
     private final Map<String, Boolean> cachedFlag = new ConcurrentHashMap<>();
     private final Map<String, String> lastFetchedAt = new ConcurrentHashMap<>();
+    /** 마지막 1일 변화가 월물 교체 갭인 선물(과 그 비율) -> 교체가 확인된 거래일 */
+    private final Map<String, String> rolledOver = new ConcurrentHashMap<>();
+    /** 이번 갱신에서 실제로 시도한 시리즈의 결과. 파생 비율과 호출을 건너뛴 OECD는 넣지 않습니다. */
+    private final Map<String, FetchResult> cycle = new ConcurrentHashMap<>();
+    private volatile String lastSuccessAt;
     private volatile CnnFearGreedClient.FearGreedSnapshot lastLiveFearGreed;
     private volatile String lastLiveFearGreedFetchedAt;
     private volatile boolean fearGreedCached;
@@ -91,6 +123,12 @@ public class MacroDataService {
     private volatile long lastRefreshEpochMs = 0L;
     private volatile long lastOecdFetchEpochMs = 0L;
     private volatile MacroThresholds.TradeBands tradeBands = MacroThresholds.TradeBands.FALLBACK;
+
+    private enum FetchResult { SUCCEEDED, CACHED, MISSING }
+
+    /** 한 번의 갱신에서 외부로부터 받은 원자료 */
+    private record Fetched(
+            Map<String, List<IndicatorPoint>> series, Map<String, YahooFinanceClient.Rollover> rollovers) {}
 
     public MacroDataService(
             FredClient fredClient,
@@ -129,24 +167,27 @@ public class MacroDataService {
     public synchronized MarketOverviewResponse refreshAll(boolean force) {
         long nowMs = Instant.now().toEpochMilli();
         if (!force && latestOverview != null && (nowMs - lastRefreshEpochMs) < MANUAL_REFRESH_COOLDOWN_MS) {
-            return latestOverview;
+            return latestOverview.withRefreshSkipped();
         }
 
         LocalDate oneYearAgo = LocalDate.now(KST).minusYears(1);
         String now = OffsetDateTime.now(KST).format(ISO_KST);
 
+        LocalDate derivedStart = oneYearAgo.minusMonths(15);
+        Fetched fetched = fetchAll(oneYearAgo, derivedStart);
+        cycle.clear();
+
         // FRED series
-        double dgs10 = loadFred("DGS10", oneYearAgo, 4.38, 0.04, now);
-        double dgs2 = loadFred("DGS2", oneYearAgo, 4.12, 0.03, now);
-        double fedUpper = loadFred("DFEDTARU", oneYearAgo, 4.25, 0.0, now);
-        double dfii10 = loadFred("DFII10", oneYearAgo, 2.04, 0.03, now);
-        double t10y2y = loadFred("T10Y2Y", oneYearAgo, 0.26, 0.04, now);
-        double t10yie = loadFred("T10YIE", oneYearAgo, 2.34, 0.03, now);
-        double hySpread = loadFred("BAMLH0A0HYM2", oneYearAgo, 3.12, 0.06, now);
-        double nfci = loadFred("NFCI", oneYearAgo, -0.48, 0.02, now);
-        double icsa = loadFred("ICSA", oneYearAgo, 218000, 3500, now);
-        double eputrade = loadSeries("EPUTRADE",
-                fredClient.fetchSeries("EPUTRADE", oneYearAgo.minusYears(MacroThresholds.TRADE_UNCERTAINTY_YEARS - 1L)),
+        double dgs10 = loadFred("DGS10", fetched, 4.38, 0.04, now);
+        double dgs2 = loadFred("DGS2", fetched, 4.12, 0.03, now);
+        double fedUpper = loadFred("DFEDTARU", fetched, 4.25, 0.0, now);
+        double dfii10 = loadFred("DFII10", fetched, 2.04, 0.03, now);
+        double t10y2y = loadFred("T10Y2Y", fetched, 0.26, 0.04, now);
+        double t10yie = loadFred("T10YIE", fetched, 2.34, 0.03, now);
+        double hySpread = loadFred("BAMLH0A0HYM2", fetched, 3.12, 0.06, now);
+        double nfci = loadFred("NFCI", fetched, -0.48, 0.02, now);
+        double icsa = loadFred("ICSA", fetched, 218000, 3500, now);
+        double eputrade = loadSeries("EPUTRADE", fetched.series().get("EPUTRADE"),
                 points -> {
                     tradeBands = MacroThresholds.TradeBands.from(points);
                     return SeriesMath.lastYear(points);
@@ -154,16 +195,15 @@ public class MacroDataService {
                 monthlyDemo("EPUTRADE", 1300.0, 180.0), now);
 
         // 전년비·3개월 평균은 비교할 과거 달이 필요해 더 길게 받은 뒤 최근 1년만 남깁니다.
-        LocalDate derivedStart = oneYearAgo.minusMonths(15);
-        double cpiYoY = loadSeries("CPIAUCSL", fredClient.fetchSeries("CPIAUCSL", derivedStart),
+        double cpiYoY = loadSeries("CPIAUCSL", fetched.series().get("CPIAUCSL"),
                 points -> SeriesMath.lastYear(SeriesMath.yearOverYear(points)),
                 monthlyDemo("CPIAUCSL", 2.7, 0.2), now);
-        double pceYoY = loadSeries("PCEPILFE", fredClient.fetchSeries("PCEPILFE", derivedStart),
+        double pceYoY = loadSeries("PCEPILFE", fetched.series().get("PCEPILFE"),
                 points -> SeriesMath.lastYear(SeriesMath.yearOverYear(points)),
                 monthlyDemo("PCEPILFE", 2.6, 0.15), now);
-        double unrate = loadSeries("UNRATE", fredClient.fetchSeries("UNRATE", derivedStart),
+        double unrate = loadSeries("UNRATE", fetched.series().get("UNRATE"),
                 SeriesMath::lastYear, monthlyDemo("UNRATE", 4.2, 0.15), now);
-        double payroll3m = loadSeries("PAYEMS", fredClient.fetchSeries("PAYEMS", derivedStart),
+        double payroll3m = loadSeries("PAYEMS", fetched.series().get("PAYEMS"),
                 points -> SeriesMath.lastYear(SeriesMath.averageMonthlyChange(points, 3)),
                 monthlyDemo("PAYEMS", 110.0, 40.0), now);
 
@@ -171,26 +211,26 @@ public class MacroDataService {
         double cliG20 = latest("OECD_CLI_G20");
 
         // Yahoo Finance core indices & FX/Commodities
-        double sp500 = loadYahoo("^GSPC", "1y", 5980.0, 38.0, now);
-        double nasdaq = loadYahoo("^IXIC", "1y", 19240.0, 140.0, now);
-        double kospi = loadYahoo("^KS11", "1y", 2540.0, 22.0, now);
-        double sox = loadYahoo("^SOX", "1y", 5120.0, 65.0, now);
-        double vix = loadYahoo("^VIX", "1y", 19.4, 1.1, now);
-        double move = loadYahoo("^MOVE", "1y", 85.0, 3.0, now);
-        double dxy = loadYahoo("DX-Y.NYB", "1y", 106.4, 0.45, now);
-        double usdKrw = loadYahoo("KRW=X", "1y", 1412.0, 6.0, now);
-        double usdJpy = loadYahoo("JPY=X", "1y", 154.2, 0.8, now);
-        double usdCny = loadYahoo("CNY=X", "1y", 7.24, 0.02, now);
-        double brent = loadYahoo("BZ=F", "1y", 76.0, 1.2, now);
-        loadYahoo("HG=F", "1y", 4.18, 0.06, now);
-        double gold = loadYahoo("GC=F", "1y", 2685.0, 20.0, now);
-        loadYahoo("RSP", "1y", 178.4, 1.1, now);
-        loadYahoo("SPY", "1y", 596.0, 3.6, now);
+        double sp500 = loadYahoo("^GSPC", fetched, 5980.0, 38.0, now);
+        double nasdaq = loadYahoo("^IXIC", fetched, 19240.0, 140.0, now);
+        double kospi = loadYahoo("^KS11", fetched, 2540.0, 22.0, now);
+        double sox = loadYahoo("^SOX", fetched, 5120.0, 65.0, now);
+        double vix = loadYahoo("^VIX", fetched, 19.4, 1.1, now);
+        double move = loadYahoo("^MOVE", fetched, 85.0, 3.0, now);
+        double dxy = loadYahoo("DX-Y.NYB", fetched, 106.4, 0.45, now);
+        double usdKrw = loadYahoo("KRW=X", fetched, 1412.0, 6.0, now);
+        double usdJpy = loadYahoo("JPY=X", fetched, 154.2, 0.8, now);
+        double usdCny = loadYahoo("CNY=X", fetched, 7.24, 0.02, now);
+        double brent = loadYahoo("BZ=F", fetched, 76.0, 1.2, now);
+        loadYahoo("HG=F", fetched, 4.18, 0.06, now);
+        double gold = loadYahoo("GC=F", fetched, 2685.0, 20.0, now);
+        loadYahoo("RSP", fetched, 178.4, 1.1, now);
+        loadYahoo("SPY", fetched, 596.0, 3.6, now);
 
         // Yahoo Finance GICS 11 + Core Themes 14 ETFs (1Y 차트와 고점 대비를 실제 1년으로 계산)
         for (Map.Entry<String, Double> entry : THEME_ETF_DEFAULTS.entrySet()) {
             double base = entry.getValue();
-            loadYahoo(entry.getKey(), "1y", base, Math.max(0.25, base * 0.012), now);
+            loadYahoo(entry.getKey(), fetched, base, Math.max(0.25, base * 0.012), now);
         }
 
         double rspSpy = loadRatio("RSP_SPY", "RSP", "SPY", 1.0);
@@ -198,6 +238,8 @@ public class MacroDataService {
 
         // CNN Fear & Greed (차단·실패 시 직전 정상 캐시 유지, 최초에만 샘플 폴백)
         Optional<CnnFearGreedClient.FearGreedSnapshot> fgFetched = cnnClient.fetchCurrent();
+        cycle.put("CNN_FG", fgFetched.isPresent() ? FetchResult.SUCCEEDED
+                : lastLiveFearGreed != null ? FetchResult.CACHED : FetchResult.MISSING);
         if (fgFetched.isPresent()) {
             lastLiveFearGreed = fgFetched.get();
             lastLiveFearGreedFetchedAt = now;
@@ -215,9 +257,8 @@ public class MacroDataService {
         String fgAsOf = fgLive && fgCached.asOfDate() != null ? fgCached.asOfDate().toString() : null;
         String fgUpdatedAt = fgLive ? lastLiveFearGreedFetchedAt : now;
 
-        long liveCount = liveFlag.values().stream().filter(Boolean::booleanValue).count() + (fgLive ? 1 : 0);
-        long totalCount = liveFlag.size() + 1L;
-        String dataSource = liveCount == 0 ? "DEMO" : (liveCount == totalCount ? "LIVE" : "PARTIAL");
+        RefreshStatus refresh = refreshStatus(now);
+        String dataSource = dataSource(refresh);
 
         LocalDate today = LocalDate.now(KST);
         double unrateRise = unrate
@@ -443,7 +484,7 @@ public class MacroDataService {
         SimulatorPayload simulator = simulatorService.buildPayload(simInputs, this::etfMetric, this::fetchMeta);
 
         MarketOverviewResponse response = new MarketOverviewResponse(
-                now, dataSource, regime, core, auxiliary, globalIndices, macroFx, simulator
+                now, dataSource, refresh, regime, core, auxiliary, globalIndices, macroFx, simulator
         );
         this.latestOverview = response;
         this.lastRefreshEpochMs = nowMs;
@@ -516,8 +557,11 @@ public class MacroDataService {
     private MacroSimulatorService.ReactionState reactionState(
             String key, double value, MacroThresholds.Signal signal) {
         List<IndicatorPoint> points = historyCache.get(key);
+        boolean rolled = rolledOver.containsKey(key);
         return new MacroSimulatorService.ReactionState(
-                SeriesMath.percentile(points, value), SeriesMath.changeDirection(points), signal);
+                SeriesMath.percentile(points, value),
+                rolled ? SeriesMath.Direction.FLAT : SeriesMath.changeDirection(points),
+                signal, rolled ? CONTRACT_ROLLED : null);
     }
 
     private ShockComponent dailyShock(String key, String label, double share, int fallback) {
@@ -532,9 +576,16 @@ public class MacroDataService {
                 ? null
                 : StalenessDecay.daysSinceRelease(asOf, releaseLagDays, today);
         double weight = StalenessDecay.weight(cadence, age);
+        // 샘플 값이나 월물 교체 갭은 실제 충격이 아니므로 점수에 넣지 않습니다.
+        String excluded = !liveFlag.getOrDefault(key, false) ? NOT_COLLECTED
+                : rolledOver.containsKey(key) ? CONTRACT_ROLLED : null;
+        if (excluded != null) {
+            return new ShockComponent(key, label, cadence.label, asOf, age,
+                    Math.round(weight * 100.0) / 100.0, 0, 0, excluded);
+        }
         double raw = SeriesMath.changeScore(historyCache.get(key), fallback) * share;
         return new ShockComponent(key, label, cadence.label, asOf, age,
-                Math.round(weight * 100.0) / 100.0, raw, raw * weight);
+                Math.round(weight * 100.0) / 100.0, raw, raw * weight, null);
     }
 
     private double movingAverage(List<IndicatorPoint> pts, int window) {
@@ -549,14 +600,95 @@ public class MacroDataService {
         return sum / (pts.size() - start);
     }
 
-    private double loadFred(String seriesId, LocalDate start, double demoBase, double demoVol, String now) {
-        return loadSeries(seriesId, fredClient.fetchSeries(seriesId, start), UnaryOperator.identity(),
+    /**
+     * 서로 독립적인 외부 호출만 동시에 실행합니다. 결과를 모두 모은 뒤 호출한 스레드가 순서대로 캐시에 반영하므로
+     * 화면용 상태는 여러 스레드가 함께 고치지 않습니다.
+     */
+    private Fetched fetchAll(LocalDate oneYearAgo, LocalDate derivedStart) {
+        Map<String, Supplier<List<IndicatorPoint>>> jobs = new LinkedHashMap<>();
+        FRED_SERIES.forEach(id -> jobs.put(id, () -> fredClient.fetchSeries(id, oneYearAgo)));
+        DERIVED_FRED_SERIES.forEach(id -> jobs.put(id, () -> fredClient.fetchSeries(id, derivedStart)));
+        jobs.put("EPUTRADE", () -> fredClient.fetchSeries(
+                "EPUTRADE", oneYearAgo.minusYears(MacroThresholds.TRADE_UNCERTAINTY_YEARS - 1L)));
+        YAHOO_SYMBOLS.forEach(symbol -> jobs.put(symbol, () -> yahooClient.fetchChart(symbol, "1y")));
+        THEME_ETF_DEFAULTS.keySet().forEach(symbol -> jobs.put(symbol, () -> yahooClient.fetchChart(symbol, "1y")));
+        Map<String, YahooFinanceClient.Rollover> rollovers = new ConcurrentHashMap<>();
+        FUTURES.forEach(symbol -> jobs.put(symbol, () -> {
+            List<IndicatorPoint> points = yahooClient.fetchChart(symbol, "1y");
+            YahooFinanceClient.Rollover rollover =
+                    points.isEmpty() ? null : yahooClient.checkRollover(symbol, points);
+            if (rollover != null) {
+                rollovers.put(symbol, rollover);
+            }
+            return points;
+        }));
+
+        Map<String, List<IndicatorPoint>> series = new LinkedHashMap<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(FETCH_THREADS)) {
+            Map<String, Future<List<IndicatorPoint>>> futures = new LinkedHashMap<>();
+            jobs.forEach((key, job) -> futures.put(key, pool.submit(job::get)));
+            futures.forEach((key, future) -> series.put(key, resultOf(key, future)));
+        }
+        return new Fetched(series, rollovers);
+    }
+
+    private static List<IndicatorPoint> resultOf(String key, Future<List<IndicatorPoint>> future) {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        } catch (ExecutionException e) {
+            log.warn("Fetch failed for {}: {}", key, e.getCause().toString());
+            return List.of();
+        }
+    }
+
+    private RefreshStatus refreshStatus(String now) {
+        int succeeded = count(FetchResult.SUCCEEDED);
+        if (succeeded > 0) {
+            lastSuccessAt = now;
+        }
+        return new RefreshStatus(
+                now, lastSuccessAt, succeeded, count(FetchResult.CACHED), count(FetchResult.MISSING), false);
+    }
+
+    private int count(FetchResult result) {
+        return (int) cycle.values().stream().filter(r -> r == result).count();
+    }
+
+    /** 이번에 하나도 받지 못했다면 일부가 미수집이어도 '부분 실시간'이 아니라 캐시입니다. */
+    private static String dataSource(RefreshStatus refresh) {
+        if (refresh.succeeded() == 0) {
+            return refresh.cached() > 0 ? "CACHED" : "DEMO";
+        }
+        return refresh.cached() + refresh.missing() == 0 ? "LIVE" : "PARTIAL";
+    }
+
+    /** 확인하지 못했을 때는 같은 거래일에 이미 확정한 교체만 유지합니다. 그 외에는 실제 변화로 봅니다. */
+    private void updateRollover(String symbol, YahooFinanceClient.Rollover rollover) {
+        List<IndicatorPoint> points = historyCache.get(symbol);
+        String lastDate = points.get(points.size() - 1).date();
+        if (rollover == YahooFinanceClient.Rollover.ROLLED) {
+            rolledOver.put(symbol, lastDate);
+        } else if (rollover == YahooFinanceClient.Rollover.SAME_CONTRACT
+                || !lastDate.equals(rolledOver.get(symbol))) {
+            rolledOver.remove(symbol);
+        }
+    }
+
+    private double loadFred(String seriesId, Fetched fetched, double demoBase, double demoVol, String now) {
+        return loadSeries(seriesId, fetched.series().get(seriesId), UnaryOperator.identity(),
                 buildDemoSeries(seriesId, demoBase, demoVol, 240), now);
     }
 
-    private double loadYahoo(String symbol, String range, double demoBase, double demoVol, String now) {
-        return loadSeries(symbol, yahooClient.fetchChart(symbol, range), UnaryOperator.identity(),
+    private double loadYahoo(String symbol, Fetched fetched, double demoBase, double demoVol, String now) {
+        double latest = loadSeries(symbol, fetched.series().get(symbol), UnaryOperator.identity(),
                 buildDemoSeries(symbol, demoBase, demoVol, 120), now);
+        if (FUTURES.contains(symbol) && cycle.get(symbol) == FetchResult.SUCCEEDED) {
+            updateRollover(symbol, fetched.rollovers().get(symbol));
+        }
+        return latest;
     }
 
     private void loadOecdCli(LocalDate start, long nowMs, String now) {
@@ -586,12 +718,15 @@ public class MacroDataService {
             liveFlag.put(key, true);
             cachedFlag.put(key, false);
             lastFetchedAt.put(key, now);
+            cycle.put(key, FetchResult.SUCCEEDED);
         } else if (liveFlag.getOrDefault(key, false)) {
             cachedFlag.put(key, true);
+            cycle.put(key, FetchResult.CACHED);
         } else {
             historyCache.put(key, demo);
             liveFlag.put(key, false);
             cachedFlag.put(key, false);
+            cycle.put(key, FetchResult.MISSING);
         }
         return latest(key);
     }
@@ -601,6 +736,12 @@ public class MacroDataService {
         historyCache.put(key, SeriesMath.ratio(historyCache.get(numerator), historyCache.get(denominator), scale));
         liveFlag.put(key, liveFlag.get(numerator) && liveFlag.get(denominator));
         cachedFlag.put(key, cachedFlag.get(numerator) || cachedFlag.get(denominator));
+        String rolledDate = rolledOver.getOrDefault(numerator, rolledOver.get(denominator));
+        if (rolledDate != null) {
+            rolledOver.put(key, rolledDate);
+        } else {
+            rolledOver.remove(key);
+        }
         String fetchedAt = olderFetchedAt(numerator, denominator);
         if (fetchedAt != null) {
             lastFetchedAt.put(key, fetchedAt);
@@ -678,7 +819,7 @@ public class MacroDataService {
                 cachedFlag.getOrDefault(key, false),
                 null,
                 null,
-                priced ? round2(SeriesMath.changePct(historyCache.get(key), 5)) : null,
+                priced && !rolledOver.containsKey(key) ? round2(SeriesMath.changePct(historyCache.get(key), 5)) : null,
                 priced ? round2(SeriesMath.fromHighPct(historyCache.get(key))) : null
         );
     }
@@ -729,8 +870,11 @@ public class MacroDataService {
         return liveFlag.getOrDefault(key, false) ? value : null;
     }
 
-    /** 변화량 뒤에 비교 기간을 붙입니다. 중간 관측이 빠졌으면 실제 비교 대상 날짜를 적습니다. */
+    /** 변화량 뒤에 비교 기간을 붙입니다. 중간 관측이 빠졌으면 실제 비교 대상 날짜를, 월물이 바뀌었으면 그 사실만 적습니다. */
     private String changeLabel(String key, String cadence, String format, double change) {
+        if (rolledOver.containsKey(key)) {
+            return CONTRACT_ROLLED;
+        }
         return signed(format, change) + " (" + SeriesMath.comparisonPeriod(historyCache.get(key), cadence) + ")";
     }
 
@@ -743,6 +887,9 @@ public class MacroDataService {
     }
 
     private double prevPct(String key, double fallback) {
+        if (rolledOver.containsKey(key)) {
+            return 0.0;
+        }
         List<IndicatorPoint> pts = historyCache.get(key);
         if (pts == null || pts.size() < 2) {
             return fallback;
@@ -837,8 +984,18 @@ public class MacroDataService {
             case "OECD_CLI_CHN" -> "OECD 경기선행지수 (중국)";
             case "RSP_SPY" -> "시장 폭 (RSP / SPY)";
             case "COPPER_GOLD" -> "구리 / 금 비율";
-            default -> key;
+            default -> themeLabel(key);
         };
+    }
+
+    /** 테마·GICS ETF는 테마 카드와 같은 한글 이름에 티커를 붙입니다. */
+    private String themeLabel(String ticker) {
+        MarketOverviewResponse overview = latestOverview;
+        return overview == null ? ticker : overview.simulator().themes().stream()
+                .filter(t -> t.ticker().equals(ticker))
+                .map(t -> t.name() + " · " + ticker)
+                .findFirst()
+                .orElse(ticker);
     }
 
     private String unitFor(String key) {

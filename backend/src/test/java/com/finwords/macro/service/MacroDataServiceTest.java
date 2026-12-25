@@ -14,6 +14,7 @@ import com.finwords.macro.client.CnnFearGreedClient;
 import com.finwords.macro.client.FredClient;
 import com.finwords.macro.client.OecdCliClient;
 import com.finwords.macro.client.YahooFinanceClient;
+import com.finwords.macro.client.YahooFinanceClient.Rollover;
 import com.finwords.macro.model.IndicatorPoint;
 import com.finwords.macro.model.IndicatorSnapshot;
 import com.finwords.macro.model.MarketOverviewResponse;
@@ -269,6 +270,163 @@ class MacroDataServiceTest {
         assertThat(find(overview.globalIndices(), "^IXIC").change5DPct()).isNull(); // 샘플
         assertThat(find(overview.auxiliaryIndicators(), "DGS10").fromHigh1YPct()).isNull(); // 금리
         verify(yahoo).fetchChart("^GSPC", "1y");
+    }
+
+    @Test
+    void refreshStatusSeparatesSuccessCacheAndMissing() {
+        MarketOverviewResponse empty = service.refreshAll(true);
+        assertThat(empty.dataSource()).isEqualTo("DEMO");
+        assertThat(empty.refresh().lastSuccessAt()).isNull();
+        assertThat(empty.refresh().succeeded()).isZero();
+
+        everySourceWorks();
+        MarketOverviewResponse live = service.refreshAll(true);
+        assertThat(live.dataSource()).isEqualTo("LIVE");
+        assertThat(live.refresh().lastSuccessAt()).isEqualTo(live.refresh().attemptedAt());
+        assertThat(live.refresh().cached() + live.refresh().missing()).isZero();
+
+        // 이후 전부 실패: 값은 남지만 실시간이 아니고, 성공 시각도 그대로입니다. (OECD는 6시간 안이라 호출하지 않음)
+        everySourceFails();
+        MarketOverviewResponse cached = service.refreshAll(true);
+        assertThat(cached.dataSource()).isEqualTo("CACHED");
+        assertThat(cached.refresh().succeeded()).isZero();
+        assertThat(cached.refresh().cached()).isEqualTo(live.refresh().succeeded() - 2);
+        assertThat(cached.refresh().lastSuccessAt()).isEqualTo(live.refresh().lastSuccessAt());
+        assertThat(cached.refresh().attemptedAt()).isGreaterThan(live.refresh().attemptedAt());
+        assertThat(find(cached.globalIndices(), "^GSPC").cached()).isTrue();
+        assertThat(cached.simulator().drivers().get(0).components().get(0).excludedReason()).isNull(); // 실제 값
+
+        quote("^GSPC", 6000, 6060);
+        MarketOverviewResponse partial = service.refreshAll(true);
+        assertThat(partial.dataSource()).isEqualTo("PARTIAL");
+        assertThat(partial.refresh().succeeded()).isEqualTo(1);
+    }
+
+    @Test
+    void outageStaysCachedEvenIfOneSourceNeverWorked() {
+        everySourceWorks();
+        when(cnn.fetchCurrent()).thenReturn(Optional.empty());
+        assertThat(service.refreshAll(true).dataSource()).isEqualTo("PARTIAL");
+        everySourceFails();
+        MarketOverviewResponse r = service.refreshAll(true);
+        assertThat(r.dataSource()).isEqualTo("CACHED");
+        assertThat(r.refresh().missing()).isEqualTo(1);
+    }
+
+    @Test
+    void cooldownSaysTheRefreshWasSkipped() {
+        MarketOverviewResponse first = service.refreshAll(false);
+        assertThat(first.refresh().skipped()).isFalse();
+        MarketOverviewResponse second = service.refreshAll(false);
+        assertThat(second.refresh().skipped()).isTrue();
+        assertThat(second.generatedAt()).isEqualTo(first.generatedAt());
+        assertThat(service.getOverview().refresh().skipped()).isFalse(); // 저장된 응답은 그대로
+    }
+
+    @Test
+    void uncollectedCausesScoreZero() {
+        assertThat(service.refreshAll(true).simulator().drivers()).allSatisfy(d -> {
+            assertThat(d.liveShock()).isZero();
+            assertThat(d.effectiveShock()).isZero();
+            assertThat(d.dailyShock()).isZero();
+            assertThat(d.components()).allSatisfy(c -> {
+                assertThat(c.rawScore()).isZero();
+                assertThat(c.effectiveScore()).isZero();
+                assertThat(c.excludedReason()).isEqualTo("미수집");
+            });
+        });
+    }
+
+    @Test
+    void contractRolloverIsNotAPriceShockButARealCrashIs() {
+        List<IndicatorPoint> calm = daily(30, i -> 90 + (i % 2) * 0.3);
+        List<IndicatorPoint> dropped = new ArrayList<>(calm.subList(0, 29));
+        dropped.add(new IndicatorPoint(calm.get(29).date(), 85.5)); // -5%
+        when(yahoo.fetchChart(eq("BZ=F"), anyString())).thenReturn(dropped);
+        when(yahoo.checkRollover(eq("BZ=F"), any())).thenReturn(Rollover.SAME_CONTRACT);
+        SimulatorFactor crash = oil(service.refreshAll(true));
+        assertThat(crash.effectiveShock()).isEqualTo(-100);
+        assertThat(crash.dailyShock()).isEqualTo(-100);
+        assertThat(crash.changeLabel()).startsWith("-5");
+
+        when(yahoo.checkRollover(eq("BZ=F"), any())).thenReturn(Rollover.ROLLED);
+        MarketOverviewResponse overview = service.refreshAll(true);
+        SimulatorFactor rolled = oil(overview);
+        assertThat(rolled.effectiveShock()).isZero();
+        assertThat(rolled.dailyShock()).isZero();
+        assertThat(rolled.changeLabel()).isEqualTo("월물 교체");
+        assertThat(rolled.formattedValue()).isEqualTo("$85.5");
+        assertThat(rolled.components().get(0).excludedReason()).isEqualTo("월물 교체");
+        assertThat(find(overview.coreIndicators(), "BZ=F").changeLabel()).isEqualTo("월물 교체");
+        assertThat(find(overview.coreIndicators(), "BZ=F").changeValue()).isZero();
+
+        // 다음 확인에 실패해도 같은 거래일이면 유지하고, 거래일이 넘어가면 풀립니다.
+        when(yahoo.checkRollover(eq("BZ=F"), any())).thenReturn(Rollover.UNKNOWN);
+        assertThat(oil(service.refreshAll(true)).changeLabel()).isEqualTo("월물 교체");
+        dropped.add(new IndicatorPoint(LocalDate.parse(calm.get(29).date()).plusDays(1).toString(), 81));
+        assertThat(oil(service.refreshAll(true)).effectiveShock()).isEqualTo(-100);
+    }
+
+    @Test
+    void rolloverOfOneMetalAlsoExcludesTheRatio() {
+        quote("HG=F", 5.41, 5.51);
+        quote("GC=F", 3600, 3640);
+        when(yahoo.checkRollover(eq("HG=F"), any())).thenReturn(Rollover.ROLLED);
+        MarketOverviewResponse overview = service.refreshAll(true);
+        assertThat(find(overview.macroFxCommodities(), "COPPER_GOLD").changeLabel()).isEqualTo("월물 교체");
+        assertThat(find(overview.macroFxCommodities(), "GC=F").changeLabel()).isEqualTo("+1.11% (1D)");
+        assertThat(overview.simulator().reactions()).filteredOn(r -> r.id().equals("RISK_APPETITE"))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.statusText()).isEqualTo("월물 교체");
+                    assertThat(r.changeDirection()).isEqualTo("FLAT");
+                });
+    }
+
+    @Test
+    void chartTitlesUseThemeNames() {
+        MarketOverviewResponse overview = service.refreshAll(true);
+        assertThat(service.getHistory("SOXX", "1M").label()).isEqualTo("반도체 · SOXX");
+        assertThat(service.getHistory("466920.KS", "1M").label()).isEqualTo("국내 조선 (KR) · 466920.KS");
+        assertThat(overview.simulator().themes()).hasSize(25).allSatisfy(t ->
+                assertThat(service.getHistory(t.ticker(), "1M").label()).startsWith(t.name()));
+    }
+
+    @Test
+    void oneFailingFetchDoesNotStopTheRest() {
+        when(yahoo.fetchChart(eq("^KS11"), anyString())).thenThrow(new IllegalStateException("boom"));
+        quote("^GSPC", 6000, 6060);
+        MarketOverviewResponse overview = service.refreshAll(true);
+        assertThat(find(overview.globalIndices(), "^KS11").demo()).isTrue();
+        assertThat(find(overview.globalIndices(), "^GSPC").demo()).isFalse();
+    }
+
+    private void everySourceWorks() {
+        when(fred.fetchSeries(anyString(), any())).thenReturn(monthly(28, i -> 100 + i));
+        when(yahoo.fetchChart(anyString(), anyString())).thenReturn(daily(30, i -> 100 + i % 3));
+        when(cnn.fetchCurrent()).thenReturn(Optional.of(
+                new CnnFearGreedClient.FearGreedSnapshot(50, 49, "neutral", LocalDate.of(2026, 12, 23))));
+        when(oecd.fetch(any())).thenReturn(Map.of(
+                "G20", monthly(13, i -> 100), "CHN", monthly(13, i -> 100)));
+    }
+
+    private void everySourceFails() {
+        when(fred.fetchSeries(anyString(), any())).thenReturn(List.of());
+        when(yahoo.fetchChart(anyString(), anyString())).thenReturn(List.of());
+        when(cnn.fetchCurrent()).thenReturn(Optional.empty());
+        when(oecd.fetch(any())).thenReturn(Map.of());
+    }
+
+    private static SimulatorFactor oil(MarketOverviewResponse overview) {
+        return overview.simulator().drivers().stream()
+                .filter(d -> d.id().equals("OIL_SUPPLY")).findFirst().orElseThrow();
+    }
+
+    private static List<IndicatorPoint> daily(int count, IntToDoubleFunction value) {
+        List<IndicatorPoint> points = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            points.add(new IndicatorPoint(LocalDate.of(2026, 11, 24).plusDays(i).toString(), value.applyAsDouble(i)));
+        }
+        return points;
     }
 
     private void fredValue(String id, double value) {

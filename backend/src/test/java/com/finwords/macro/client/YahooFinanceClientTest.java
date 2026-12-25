@@ -65,6 +65,16 @@ class YahooFinanceClientTest {
     }
 
     @Test
+    void missingOrUnknownTimezoneFallsBackToSeoul() throws Exception {
+        for (String zone : List.of("null", "\"null\"", "\"Mars/Base\"", "7")) {
+            assertThat(YahooFinanceClient.parse(new ObjectMapper().readTree("""
+                    {"chart":{"result":[{"meta":{"exchangeTimezoneName":%s},"timestamp":[1798070400],
+                      "indicators":{"quote":[{"close":[5274.3]}]}}]}}
+                    """.formatted(zone)))).containsExactly(new IndicatorPoint("2026-12-24", 5274.3));
+        }
+    }
+
+    @Test
     void emptyResultGivesNoPoints() throws Exception {
         assertThat(YahooFinanceClient.parse(new ObjectMapper().readTree("{\"chart\":{\"result\":null}}"))).isEmpty();
     }

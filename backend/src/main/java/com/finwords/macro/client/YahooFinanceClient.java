@@ -5,12 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finwords.macro.config.MacroProperties;
 import com.finwords.macro.model.IndicatorPoint;
 import java.time.Instant;
+import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.BinaryOperator;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,6 +24,32 @@ import org.springframework.web.client.RestClient;
 public class YahooFinanceClient {
 
     private static final Logger log = LoggerFactory.getLogger(YahooFinanceClient.class);
+
+    /** 연속물의 마지막 두 거래일이 같은 월물인지. 개별 월물 자료로 확인하지 못하면 UNKNOWN입니다. */
+    public enum Rollover { SAME_CONTRACT, ROLLED, UNKNOWN }
+
+    /**
+     * 연속물이 가리킬 수 있는 월물의 범위.
+     *
+     * @param nearest 비교 기준일의 달에서 가장 가까운 월물까지의 개월 수
+     * @param farthest 가장 먼 후보 월물까지의 개월 수
+     * @param rollsAtMonthEnd 근월물이 매달 말 만기라 달이 바뀌면 반드시 월물도 바뀌는지
+     */
+    private record Futures(String root, String exchange, int nearest, int farthest, boolean rollsAtMonthEnd) {}
+
+    private static final Map<String, Futures> FUTURES = Map.of(
+            // 브렌트는 인도월 두 달 전 말일이 만기입니다 (12월에는 2월물이 근월물).
+            "BZ=F", new Futures("BZ", "NYM", 2, 4, true),
+            "GC=F", new Futures("GC", "CMX", 0, 3, false),
+            "HG=F", new Futures("HG", "CMX", 0, 3, false));
+
+    private static final String MONTH_CODES = "FGHJKMNQUVXZ";
+
+    /** 정산이 끝난 날의 연속물 값은 그날의 월물 값과 같습니다. 반올림 차이만 허용합니다. */
+    private static final double SETTLED_TOLERANCE = 0.0005;
+
+    /** 장중에는 연속물과 개별 월물을 받는 몇 초 사이 값이 움직입니다. 이보다 작은 교체 갭은 무시해도 됩니다. */
+    private static final double LIVE_TOLERANCE = 0.001;
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -58,6 +88,60 @@ public class YahooFinanceClient {
     }
 
     /**
+     * 선물 연속물의 마지막 1일 변화가 월물 교체로 생긴 갭인지 확인합니다.
+     *
+     * <p>Yahoo 연속물 응답에는 봉마다 어느 월물인지가 없고 {@code meta.shortName}도 실제 봉과 다른 월물을 가리킬 때가
+     * 있습니다. 대신 개별 월물(예: {@code BZG27.NYM})의 종가가 연속물과 같으므로 값으로 월물을 찾아냅니다. 변화폭의
+     * 크기는 보지 않아 같은 월물 안의 실제 급등락은 막지 않습니다.
+     */
+    public Rollover checkRollover(String symbol, List<IndicatorPoint> continuous) {
+        return detectRollover(symbol, continuous, contract -> fetchChart(contract, "1mo"));
+    }
+
+    static Rollover detectRollover(
+            String symbol, List<IndicatorPoint> continuous, Function<String, List<IndicatorPoint>> loadContract) {
+        Futures futures = FUTURES.get(symbol);
+        if (futures == null || continuous.size() < 2) {
+            return Rollover.UNKNOWN;
+        }
+        IndicatorPoint previous = continuous.get(continuous.size() - 2);
+        IndicatorPoint last = continuous.get(continuous.size() - 1);
+        YearMonth base = YearMonth.from(LocalDate.parse(previous.date()));
+
+        boolean previousFound = false;
+        double nearestGap = Double.MAX_VALUE;
+        for (int offset = futures.nearest(); offset <= futures.farthest(); offset++) {
+            YearMonth month = base.plusMonths(offset);
+            List<IndicatorPoint> contract = loadContract.apply("%s%c%02d.%s".formatted(
+                    futures.root(), MONTH_CODES.charAt(month.getMonthValue() - 1), month.getYear() % 100,
+                    futures.exchange()));
+            double lastGap = gap(contract, last);
+            if (gap(contract, previous) <= SETTLED_TOLERANCE) {
+                if (lastGap <= LIVE_TOLERANCE) {
+                    return Rollover.SAME_CONTRACT;
+                }
+                previousFound = true;
+            }
+            nearestGap = Math.min(nearestGap, lastGap);
+        }
+        // 직전 월물은 오늘 값과 어긋나고(또는 만기로 사라지고) 다른 월물이 오늘 값과 맞을 때만 교체로 확정합니다.
+        if (previousFound && nearestGap <= LIVE_TOLERANCE) {
+            return Rollover.ROLLED;
+        }
+        boolean monthChanged = !base.equals(YearMonth.from(LocalDate.parse(last.date())));
+        return futures.rollsAtMonthEnd() && monthChanged ? Rollover.ROLLED : Rollover.UNKNOWN;
+    }
+
+    /** 같은 날짜의 월물 종가와 연속물 값의 상대 차이. 그 날짜의 자료가 없으면 최댓값입니다. */
+    private static double gap(List<IndicatorPoint> contract, IndicatorPoint point) {
+        return contract.stream()
+                .filter(p -> p.date().equals(point.date()) && p.value() != 0)
+                .mapToDouble(p -> Math.abs(point.value() / p.value() - 1))
+                .findFirst()
+                .orElse(Double.MAX_VALUE);
+    }
+
+    /**
      * 거래일당 값 하나만 날짜 순서로 돌려줍니다. 마지막 봉의 종가가 아직 비어 있으면 같은 응답의 현재가로 채웁니다.
      *
      * <p>선물은 정산 뒤 열리는 야간 거래가 같은 날짜로 한 번 더 옵니다. 이 값은 다음 거래일 것이고 만기 교체기에는 다른
@@ -72,7 +156,7 @@ public class YahooFinanceClient {
             return List.of();
         }
         // 장중 봉은 현재 시각으로 찍히므로 KST로 변환하면 미국장이 다음 날로 밀립니다. 거래소 현지 날짜를 씁니다.
-        ZoneId exchangeZone = ZoneId.of(meta.path("exchangeTimezoneName").asText("Asia/Seoul"));
+        ZoneId exchangeZone = exchangeZone(meta.path("exchangeTimezoneName"));
 
         boolean keepSettlement = "FUTURE".equals(meta.path("instrumentType").asText());
         BinaryOperator<Double> sameDay = (first, later) -> keepSettlement ? first : later;
@@ -96,6 +180,15 @@ public class YahooFinanceClient {
         return byDate.entrySet().stream()
                 .map(e -> new IndicatorPoint(e.getKey().toString(), e.getValue()))
                 .toList();
+    }
+
+    /** 값이 없거나(JSON null 포함) 알 수 없는 시간대면 서울로 대체합니다. */
+    private static ZoneId exchangeZone(JsonNode name) {
+        try {
+            return ZoneId.of(name.isTextual() ? name.asText() : "Asia/Seoul");
+        } catch (DateTimeException e) {
+            return ZoneId.of("Asia/Seoul");
+        }
     }
 
     private static LocalDate localDate(JsonNode epochSecond, ZoneId zone) {
