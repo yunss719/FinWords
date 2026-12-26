@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -456,6 +457,10 @@ public class MacroDataService {
             return refreshAll(true);
         }
         return current;
+    }
+
+    public Set<String> historyKeys() {
+        return Set.copyOf(historyCache.keySet());
     }
 
     public HistoryResponse getHistory(String key, String range) {
