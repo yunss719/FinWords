@@ -125,6 +125,15 @@ public class LeadingSignalService {
         return (cutoff.isAfter(local) ? cutoff.minusDays(1) : cutoff).toInstant();
     }
 
+    /** 정적 배포 추출기 등에서 현재 스레드에서 바로 수집·계산해 결과를 돌려줍니다. */
+    public LeadingResponse refreshSync() {
+        synchronized (this) {
+            running = true;
+        }
+        refresh();
+        return current();
+    }
+
     private void refresh() {
         long startedNs = System.nanoTime();
         LeadingResponse computed = null;
