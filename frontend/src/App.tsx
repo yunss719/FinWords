@@ -20,6 +20,10 @@ const SimulatorPage = lazy(() =>
   import('@/pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage }))
 )
 
+const LeadingPage = lazy(() =>
+  import('@/pages/LeadingPage').then((m) => ({ default: m.LeadingPage }))
+)
+
 const SOURCE_BADGE = {
   LIVE: { variant: 'positive', text: '실시간 연동' },
   PARTIAL: { variant: 'warning', text: '부분 실시간 (일부 미수집)' },
@@ -37,6 +41,10 @@ const PAGES: Record<Route, { label: string; description: string }> = {
   simulator: {
     label: '시뮬레이터',
     description: '주요 변수를 실전 단위로 움직여 파급 효과를 가정합니다',
+  },
+  leading: {
+    label: '선행 신호',
+    description: '대표 기업 주가의 흐름과, 그 신호가 과거에 얼마나 맞았는지 확인합니다',
   },
 }
 
@@ -149,7 +157,7 @@ export function App() {
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-extrabold tracking-tight">거시 지표 인과 콘솔</h1>
-              {overview && (
+              {overview && route !== 'leading' && (
                 <Badge
                   variant={SOURCE_BADGE[overview.dataSource].variant}
                   title={`최근 시도: 성공 ${overview.refresh.succeeded} · 캐시 유지 ${overview.refresh.cached} · 미수집 ${overview.refresh.missing}`}
@@ -172,7 +180,7 @@ export function App() {
                 href={ROUTE_HREF[r]}
                 aria-current={route === r ? 'page' : undefined}
                 className={cn(
-                  'focus-visible:ring-ring flex-1 rounded-md px-4 py-1.5 text-center text-[13px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2',
+                  'focus-visible:ring-ring flex-1 rounded-md px-2 py-1.5 sm:px-4 text-center text-[13px] font-bold whitespace-nowrap transition-colors outline-none focus-visible:ring-2',
                   route === r
                     ? 'bg-slate-900 text-white dark:bg-blue-600'
                     : 'text-muted-foreground hover:text-foreground'
@@ -186,15 +194,18 @@ export function App() {
             <span role="status" className="text-muted-foreground text-xs empty:hidden">
               {notice}
             </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleRefresh}
-              disabled={refreshing || loading}
-            >
-              <RefreshCw data-icon="inline-start" className={refreshing ? 'animate-spin' : ''} />
-              {refreshing ? '갱신 중...' : '새로고침'}
-            </Button>
+            {/* 선행 신호는 하루 한 번 따로 계산하므로 지표 새로고침과 상관이 없습니다. */}
+            {route !== 'leading' && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRefresh}
+                disabled={refreshing || loading}
+              >
+                <RefreshCw data-icon="inline-start" className={refreshing ? 'animate-spin' : ''} />
+                {refreshing ? '갱신 중...' : '새로고침'}
+              </Button>
+            )}
             <Button
               variant="outline"
               size="icon"
@@ -206,7 +217,7 @@ export function App() {
           </div>
         </header>
 
-        {error && overview && (
+        {error && overview && route !== 'leading' && (
           <Alert variant="risk">
             <AlertTitle>새로고침 실패 · 이전 화면 유지</AlertTitle>
             <AlertDescription>
@@ -215,7 +226,13 @@ export function App() {
           </Alert>
         )}
 
-        {!overview && !loading ? (
+        {route === 'leading' ? (
+          <ChunkBoundary>
+            <Suspense fallback={<Skeleton className="h-[40rem] w-full rounded-xl" />}>
+              <LeadingPage />
+            </Suspense>
+          </ChunkBoundary>
+        ) : !overview && !loading ? (
           <ErrorNotice
             title="지표를 불러오지 못했습니다"
             message={`${error ?? '응답이 비어 있습니다.'} — 백엔드가 실행 중인지 확인한 뒤 다시 시도해 주세요.`}

@@ -1,3 +1,4 @@
+import type { LeadingResponse } from '@/types/leading'
 import type { HistoryResponse, MarketOverviewResponse } from '@/types/macro'
 
 const API_BASE = '/api/macro'
@@ -29,4 +30,12 @@ export async function fetchHistory(
     throw new Error(`History API error: ${res.status}`)
   }
   return res.json() as Promise<HistoryResponse>
+}
+
+export async function fetchLeading(signal?: AbortSignal): Promise<LeadingResponse> {
+  const res = await fetch(`${API_BASE}/leading`, { signal })
+  if (!res.ok) {
+    throw new Error(`Leading API error: ${res.status}`)
+  }
+  return res.json() as Promise<LeadingResponse>
 }
