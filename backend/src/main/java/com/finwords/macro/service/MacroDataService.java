@@ -1,6 +1,7 @@
 package com.finwords.macro.service;
 
 import com.finwords.macro.client.CnnFearGreedClient;
+import com.finwords.macro.client.FetchLimiter;
 import com.finwords.macro.client.FredClient;
 import com.finwords.macro.client.OecdCliClient;
 import com.finwords.macro.client.YahooFinanceClient;
@@ -51,8 +52,7 @@ public class MacroDataService {
     /** 월 1회 갱신되는 OECD 자료는 호출 제한(시간당 60회)을 피하려고 하루 몇 번만 다시 받습니다. */
     private static final long OECD_REFETCH_MS = 6 * 60 * 60_000L;
 
-    /** 외부 서버에 부담을 주지 않으면서 느린 응답이 줄줄이 밀리지 않을 정도의 동시 요청 수 */
-    private static final int FETCH_THREADS = 6;
+    private static final int FETCH_THREADS = FetchLimiter.MAX_CONCURRENT;
 
     static final String NOT_COLLECTED = "미수집";
     static final String CONTRACT_ROLLED = "월물 교체";
@@ -626,7 +626,7 @@ public class MacroDataService {
         Map<String, List<IndicatorPoint>> series = new LinkedHashMap<>();
         try (ExecutorService pool = Executors.newFixedThreadPool(FETCH_THREADS)) {
             Map<String, Future<List<IndicatorPoint>>> futures = new LinkedHashMap<>();
-            jobs.forEach((key, job) -> futures.put(key, pool.submit(job::get)));
+            jobs.forEach((key, job) -> futures.put(key, pool.submit(() -> FetchLimiter.call(job))));
             futures.forEach((key, future) -> series.put(key, resultOf(key, future)));
         }
         return new Fetched(series, rollovers);

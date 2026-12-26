@@ -4,8 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finwords.macro.config.MacroProperties;
 import com.finwords.macro.model.IndicatorPoint;
-import java.time.Instant;
 import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
@@ -66,6 +67,15 @@ public class YahooFinanceClient {
     }
 
     public List<IndicatorPoint> fetchChart(String symbol, String range) {
+        return fetch(symbol, range, YahooFinanceClient::parse);
+    }
+
+    /** 배당·분할을 조정한 종가 중 거래가 끝난 날의 값만 받습니다. 기간 수익률을 비교할 때 씁니다. */
+    public List<IndicatorPoint> fetchAdjusted(String symbol, String range) {
+        return fetch(symbol, range, root -> parseAdjusted(root, Instant.now()));
+    }
+
+    private List<IndicatorPoint> fetch(String symbol, String range, Function<JsonNode, List<IndicatorPoint>> parser) {
         try {
             String json = restClient.get()
                     .uri(uriBuilder -> uriBuilder
@@ -80,7 +90,7 @@ public class YahooFinanceClient {
                 return Collections.emptyList();
             }
 
-            return parse(objectMapper.readTree(json));
+            return parser.apply(objectMapper.readTree(json));
         } catch (Exception e) {
             log.warn("Yahoo Finance fetch failed for {}: {}", symbol, e.getMessage());
             return Collections.emptyList();
@@ -180,6 +190,57 @@ public class YahooFinanceClient {
         return byDate.entrySet().stream()
                 .map(e -> new IndicatorPoint(e.getKey().toString(), e.getValue()))
                 .toList();
+    }
+
+    /** 지연 시세가 종가로 굳을 때까지 두는 여유 (한국장 시세는 20분 늦게 옵니다) */
+    private static final Duration SETTLE_DELAY = Duration.ofMinutes(30);
+
+    /**
+     * 조정 종가({@code adjclose})를 거래일 순서로 돌려줍니다. 아직 끝나지 않은 거래일의 봉은 버립니다.
+     *
+     * <p>마지막 봉의 조정 종가가 비어 있으면 같은 봉의 종가나 현재가로 채웁니다. 마지막 거래일 뒤에는 배당·분할이 없어
+     * 조정 종가와 종가가 같기 때문입니다. 중간에 빈 값은 채우지 않습니다.
+     */
+    static List<IndicatorPoint> parseAdjusted(JsonNode root, Instant now) {
+        JsonNode result = root.path("chart").path("result").path(0);
+        JsonNode meta = result.path("meta");
+        JsonNode timestamps = result.path("timestamp");
+        JsonNode adjusted = result.path("indicators").path("adjclose").path(0).path("adjclose");
+        JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
+        if (!timestamps.isArray() || !adjusted.isArray()) {
+            return List.of();
+        }
+        ZoneId zone = exchangeZone(meta.path("exchangeTimezoneName"));
+        LocalDate openSession = openSession(meta.path("currentTradingPeriod").path("regular"), zone, now);
+
+        TreeMap<LocalDate, Double> byDate = new TreeMap<>();
+        int size = Math.min(timestamps.size(), adjusted.size());
+        for (int i = 0; i < size; i++) {
+            LocalDate date = localDate(timestamps.get(i), zone);
+            JsonNode value = adjusted.get(i);
+            if (i == size - 1 && !value.isNumber()) {
+                value = closes.path(i);
+                JsonNode time = meta.path("regularMarketTime");
+                if (!value.isNumber() && time.isNumber() && localDate(time, zone).equals(date)) {
+                    value = meta.path("regularMarketPrice");
+                }
+            }
+            if (value.isNumber() && value.asDouble() > 0 && (openSession == null || date.isBefore(openSession))) {
+                byDate.put(date, value.asDouble());
+            }
+        }
+        return byDate.entrySet().stream()
+                .map(e -> new IndicatorPoint(e.getKey().toString(), e.getValue()))
+                .toList();
+    }
+
+    /** 아직 종가가 확정되지 않은 거래일. 거래 시간을 알 수 없으면 거래소의 오늘을 미확정으로 봅니다. */
+    private static LocalDate openSession(JsonNode regular, ZoneId zone, Instant now) {
+        if (!regular.path("end").isNumber()) {
+            return now.atZone(zone).toLocalDate();
+        }
+        Instant settled = Instant.ofEpochSecond(regular.path("end").asLong()).plus(SETTLE_DELAY);
+        return now.isBefore(settled) ? localDate(regular.path("end"), zone) : null;
     }
 
     /** 값이 없거나(JSON null 포함) 알 수 없는 시간대면 서울로 대체합니다. */
