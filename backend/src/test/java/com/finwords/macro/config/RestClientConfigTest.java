@@ -22,7 +22,7 @@ class RestClientConfigTest {
 
     private static AnnotationConfigApplicationContext context() {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
-        context.registerBean(MacroProperties.class, () -> new MacroProperties(null, null, null, null, null, null));
+        context.registerBean(MacroProperties.class, () -> new MacroProperties(null, null, null, null, null));
         context.register(CorsConfig.class);
         context.refresh();
         return context;

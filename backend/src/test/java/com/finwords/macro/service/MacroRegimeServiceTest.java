@@ -98,12 +98,10 @@ class MacroRegimeServiceTest {
     @Test
     void driversListTheBiggestContributorsWithActualValues() {
         List<String> drivers = assess(RECENT_2026_12_23).keyDrivers();
-        assertThat(drivers).hasSize(5);
+        assertThat(drivers).hasSize(4);
         assertThat(drivers.get(0)).startsWith("실질금리 2.86% (+");
         assertThat(drivers.get(1)).startsWith("근원 PCE 3.4% (+");
-        assertThat(drivers.get(4)).isEqualTo("일부 지표 미수집으로 판정에서 제외 (CNN 공포·탐욕)");
-        assertThat(assess(with(RECENT_2026_12_23, Factor.FEAR_GREED, 42.0)).keyDrivers())
-                .hasSize(4).noneMatch(d -> d.contains("미수집"));
+        assertThat(drivers).noneMatch(d -> d.contains("미수집"));
     }
 
     @Test
@@ -126,8 +124,8 @@ class MacroRegimeServiceTest {
         assertThat(few.code()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(few.title()).isEqualTo("판정 보류");
         assertThat(few.tone()).isEqualTo("NEUTRAL");
-        assertThat(few.coveragePct()).isEqualTo(34);
-        assertThat(assess(RECENT_2026_12_23).coveragePct()).isEqualTo(96); // CNN만 빠짐
+        assertThat(few.coveragePct()).isEqualTo(35);
+        assertThat(assess(RECENT_2026_12_23).coveragePct()).isEqualTo(100);
     }
 
     @Test

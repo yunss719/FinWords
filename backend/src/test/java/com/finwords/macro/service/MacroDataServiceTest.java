@@ -10,7 +10,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.finwords.macro.client.CnnFearGreedClient;
 import com.finwords.macro.client.FredClient;
 import com.finwords.macro.client.OecdCliClient;
 import com.finwords.macro.client.YahooFinanceClient;
@@ -35,7 +34,6 @@ class MacroDataServiceTest {
 
     private final FredClient fred = mock(FredClient.class);
     private final YahooFinanceClient yahoo = mock(YahooFinanceClient.class);
-    private final CnnFearGreedClient cnn = mock(CnnFearGreedClient.class);
     private final OecdCliClient oecd = mock(OecdCliClient.class);
     private MacroDataService service;
 
@@ -43,10 +41,9 @@ class MacroDataServiceTest {
     void setUp() {
         when(fred.fetchSeries(anyString(), any())).thenReturn(List.of());
         when(yahoo.fetchChart(anyString(), anyString())).thenReturn(List.of());
-        when(cnn.fetchCurrent()).thenReturn(Optional.empty());
         when(oecd.fetch(any())).thenReturn(Map.of());
         service = new MacroDataService(
-                fred, yahoo, cnn, oecd, new MacroRegimeService(), new MacroSimulatorService());
+                fred, yahoo, oecd, new MacroRegimeService(), new MacroSimulatorService());
     }
 
     @Test
@@ -57,13 +54,12 @@ class MacroDataServiceTest {
         assertThat(overview.coreIndicators()).extracting(IndicatorSnapshot::key).containsExactly(
                 "DFII10", "DX-Y.NYB", "BAMLH0A0HYM2", "BZ=F", "PCEPILFE", "UNRATE", "OECD_CLI_G20");
         assertThat(overview.auxiliaryIndicators()).extracting(IndicatorSnapshot::key)
-                .contains("DGS10", "T10Y2Y", "CNN_FG", "^VIX", "NFCI", "ICSA", "EPUTRADE");
+                .contains("DGS10", "T10Y2Y", "^VIX", "NFCI", "ICSA", "EPUTRADE");
         assertThat(overview.coreIndicators()).allSatisfy(i -> {
             assertThat(i.demo()).isTrue();
             assertThat(i.asOfDate()).isNull();
             assertThat(i.help()).isNotNull();
         });
-        assertThat(find(overview.auxiliaryIndicators(), "CNN_FG").percentile1Y()).isNull();
     }
 
     @Test
@@ -214,7 +210,7 @@ class MacroDataServiceTest {
 
         assertThat(regime.code()).isEqualTo("GOLDILOCKS");
         assertThat(regime.keyDrivers()).last().asString()
-                .startsWith("일부 지표 미수집으로 판정에서 제외 (").contains("CNN 공포·탐욕", "브렌트유", "비농업 고용")
+                .startsWith("일부 지표 미수집으로 판정에서 제외 (").contains("브렌트유", "비농업 고용")
                 .doesNotContain("근원 PCE", "VIX");
     }
 
@@ -305,7 +301,7 @@ class MacroDataServiceTest {
     @Test
     void outageStaysCachedEvenIfOneSourceNeverWorked() {
         everySourceWorks();
-        when(cnn.fetchCurrent()).thenReturn(Optional.empty());
+        when(fred.fetchSeries(eq("DGS10"), any())).thenReturn(List.of());
         assertThat(service.refreshAll(true).dataSource()).isEqualTo("PARTIAL");
         everySourceFails();
         MarketOverviewResponse r = service.refreshAll(true);
@@ -403,8 +399,6 @@ class MacroDataServiceTest {
     private void everySourceWorks() {
         when(fred.fetchSeries(anyString(), any())).thenReturn(monthly(28, i -> 100 + i));
         when(yahoo.fetchChart(anyString(), anyString())).thenReturn(daily(30, i -> 100 + i % 3));
-        when(cnn.fetchCurrent()).thenReturn(Optional.of(
-                new CnnFearGreedClient.FearGreedSnapshot(50, 49, "neutral", LocalDate.of(2026, 12, 23))));
         when(oecd.fetch(any())).thenReturn(Map.of(
                 "G20", monthly(13, i -> 100), "CHN", monthly(13, i -> 100)));
     }
@@ -412,7 +406,6 @@ class MacroDataServiceTest {
     private void everySourceFails() {
         when(fred.fetchSeries(anyString(), any())).thenReturn(List.of());
         when(yahoo.fetchChart(anyString(), anyString())).thenReturn(List.of());
-        when(cnn.fetchCurrent()).thenReturn(Optional.empty());
         when(oecd.fetch(any())).thenReturn(Map.of());
     }
 

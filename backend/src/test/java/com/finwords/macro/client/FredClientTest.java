@@ -25,7 +25,7 @@ class FredClientTest {
 
     private FredClient client(String apiKey) {
         return new FredClient(builder, new ObjectMapper(), new MacroProperties(
-                new MacroProperties.FredProperties(apiKey, "https://fred.test/fred"), null, null, null, null, null));
+                new MacroProperties.FredProperties(apiKey, "https://fred.test/fred"), null, null, null, null));
     }
 
     @Test

@@ -6,8 +6,7 @@ import { cadenceOf } from '@/lib/asOf'
 import { cn } from '@/lib/utils'
 import type { IndicatorHelp, IndicatorSnapshot } from '@/types/macro'
 
-/** CNN 지수는 현재 점수만 제공되어 추세 차트가 없습니다. */
-const hasChart = (item: IndicatorSnapshot) => item.key !== 'CNN_FG'
+const hasChart = (_item: IndicatorSnapshot) => true
 
 interface AuxiliaryIndicatorsCardProps {
   items: IndicatorSnapshot[]

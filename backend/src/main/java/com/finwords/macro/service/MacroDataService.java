@@ -1,6 +1,5 @@
 package com.finwords.macro.service;
 
-import com.finwords.macro.client.CnnFearGreedClient;
 import com.finwords.macro.client.FetchLimiter;
 import com.finwords.macro.client.FredClient;
 import com.finwords.macro.client.OecdCliClient;
@@ -102,7 +101,6 @@ public class MacroDataService {
 
     private final FredClient fredClient;
     private final YahooFinanceClient yahooClient;
-    private final CnnFearGreedClient cnnClient;
     private final OecdCliClient oecdClient;
     private final MacroRegimeService regimeService;
     private final MacroSimulatorService simulatorService;
@@ -116,9 +114,6 @@ public class MacroDataService {
     /** 이번 갱신에서 실제로 시도한 시리즈의 결과. 파생 비율과 호출을 건너뛴 OECD는 넣지 않습니다. */
     private final Map<String, FetchResult> cycle = new ConcurrentHashMap<>();
     private volatile String lastSuccessAt;
-    private volatile CnnFearGreedClient.FearGreedSnapshot lastLiveFearGreed;
-    private volatile String lastLiveFearGreedFetchedAt;
-    private volatile boolean fearGreedCached;
     private volatile MarketOverviewResponse latestOverview;
     private volatile long lastRefreshEpochMs = 0L;
     private volatile long lastOecdFetchEpochMs = 0L;
@@ -133,14 +128,12 @@ public class MacroDataService {
     public MacroDataService(
             FredClient fredClient,
             YahooFinanceClient yahooClient,
-            CnnFearGreedClient cnnClient,
             OecdCliClient oecdClient,
             MacroRegimeService regimeService,
             MacroSimulatorService simulatorService
     ) {
         this.fredClient = fredClient;
         this.yahooClient = yahooClient;
-        this.cnnClient = cnnClient;
         this.oecdClient = oecdClient;
         this.regimeService = regimeService;
         this.simulatorService = simulatorService;
@@ -236,27 +229,6 @@ public class MacroDataService {
         double rspSpy = loadRatio("RSP_SPY", "RSP", "SPY", 1.0);
         double copperGold = loadRatio("COPPER_GOLD", "HG=F", "GC=F", 1000.0);
 
-        // CNN Fear & Greed (차단·실패 시 직전 정상 캐시 유지, 최초에만 샘플 폴백)
-        Optional<CnnFearGreedClient.FearGreedSnapshot> fgFetched = cnnClient.fetchCurrent();
-        cycle.put("CNN_FG", fgFetched.isPresent() ? FetchResult.SUCCEEDED
-                : lastLiveFearGreed != null ? FetchResult.CACHED : FetchResult.MISSING);
-        if (fgFetched.isPresent()) {
-            lastLiveFearGreed = fgFetched.get();
-            lastLiveFearGreedFetchedAt = now;
-            fearGreedCached = false;
-        } else if (lastLiveFearGreed != null) {
-            fearGreedCached = true;
-        } else {
-            fearGreedCached = false;
-        }
-        CnnFearGreedClient.FearGreedSnapshot fgCached = lastLiveFearGreed;
-        boolean fgLive = fgCached != null;
-        double fgScore = fgLive ? fgCached.score() : 42.0;
-        double fgDelta = fgLive ? (fgCached.score() - fgCached.previousClose()) : -2.0;
-        String fgRating = fgLive ? fgCached.rating() : "fear";
-        String fgAsOf = fgLive && fgCached.asOfDate() != null ? fgCached.asOfDate().toString() : null;
-        String fgUpdatedAt = fgLive ? lastLiveFearGreedFetchedAt : now;
-
         RefreshStatus refresh = refreshStatus(now);
         String dataSource = dataSource(refresh);
 
@@ -278,7 +250,6 @@ public class MacroDataService {
         regimeInputs.put(Factor.PAYROLLS, liveOrNull("PAYEMS", payroll3m));
         regimeInputs.put(Factor.TERM_SPREAD, liveOrNull("T10Y2Y", t10y2y));
         regimeInputs.put(Factor.TRADE, liveOrNull("EPUTRADE", eputrade));
-        regimeInputs.put(Factor.FEAR_GREED, fgLive ? fgScore : null);
         double tradeWeight = StalenessDecay.weight(StalenessDecay.Cadence.MONTHLY, StalenessDecay.daysSinceRelease(
                 asOfDate("EPUTRADE"), StalenessDecay.EPUTRADE_RELEASE_LAG_DAYS, today));
         RegimeAssessment regime = regimeService.assess(
@@ -348,18 +319,6 @@ public class MacroDataService {
                         prevDelta("T10Y2Y", 0.02), "bp", 100.0, "1D",
                         t10y2y < 0 ? "WARNING" : "POSITIVE", t10y2y < 0 ? "역전" : "안정",
                         "경기 침체 우려와 정책 전환 신호", now),
-                new IndicatorSnapshot(
-                        "CNN_FG", "CNN 공포·탐욕 지수 (0~100)", "심리", "CNN",
-                        fgScore, String.format(Locale.US, "%.0f", fgScore),
-                        fgDelta, signed("%+.0fpt (1D)", fgDelta), "pt",
-                        fgScore < 30 ? "RISK" : (fgScore < 48 ? "WARNING" : (fgScore > 75 ? "WARNING" : "POSITIVE")),
-                        translateFg(fgRating),
-                        null, "SCORE_0_100",
-                        "0 극단적 공포 ~ 100 극단적 탐욕",
-                        fgUpdatedAt, !fgLive,
-                        simulatorService.helpFor("CNN_FG"),
-                        fgAsOf, fearGreedCached, null, null, null, null
-                ),
                 snapshot("^VIX", "VIX 변동성 지수", "변동성", "Yahoo", vix, "", "%.1f",
                         prevPct("^VIX", 2.8), "%", 1.0, "1D",
                         vixSignal.level(), vixSignal.text(),
@@ -936,20 +895,6 @@ public class MacroDataService {
             list.add(new IndicatorPoint(date.toString(), Math.round(values[i] * 1000.0) / 1000.0));
         }
         return list;
-    }
-
-    private String translateFg(String rating) {
-        if (rating == null) {
-            return "중립";
-        }
-        return switch (rating.toLowerCase(Locale.US)) {
-            case "extreme fear" -> "극단적 공포";
-            case "fear" -> "공포";
-            case "neutral" -> "중립";
-            case "greed" -> "탐욕";
-            case "extreme greed" -> "극단적 탐욕";
-            default -> rating;
-        };
     }
 
     private String labelFor(String key) {

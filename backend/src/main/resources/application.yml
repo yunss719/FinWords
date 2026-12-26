@@ -19,8 +19,6 @@ macro:
     base-url: https://api.stlouisfed.org/fred
   yahoo:
     base-url: https://query1.finance.yahoo.com
-  cnn:
-    fear-greed-url: https://production.dataviz.cnn.io/index/fearandgreed/graphdata
   oecd:
     base-url: https://sdmx.oecd.org/public/rest
   refresh-cron: ${MACRO_REFRESH_CRON:0 30 6,7,9,16,22 * * MON-SAT}

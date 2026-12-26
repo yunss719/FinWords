@@ -55,8 +55,7 @@ public class MacroRegimeService {
         PAYROLLS("비농업 고용 3개월 평균", "%+.0fK", 4, 150, -100),
         TERM_SPREAD("장단기 금리차", "%+.2f%%p", 4, 1.0, -0.5),
         /** 평온·스트레스 값은 고정하지 않고 최근 10년 분포에서 가져옵니다. */
-        TRADE("무역 불확실성", "%,.0f", 6, Double.NaN, Double.NaN),
-        FEAR_GREED("CNN 공포·탐욕", "%.0f", 4, 50, 10);
+        TRADE("무역 불확실성", "%,.0f", 6, Double.NaN, Double.NaN);
 
         final String label;
         private final String format;

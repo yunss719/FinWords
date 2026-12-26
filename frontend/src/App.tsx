@@ -284,7 +284,7 @@ export function App() {
             )}
 
             <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-              <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · OECD · CNN Fear &amp; Greed</span>
+              <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · OECD</span>
               <span className="tabular-nums">
                 {formatRefreshStatus(overview.refresh)} (KST)
               </span>

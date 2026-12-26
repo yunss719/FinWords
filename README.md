@@ -2,7 +2,7 @@
 
 금리·물가·신용·무역정책·변동성·글로벌 지수를 한 화면에서 추적해 **시장의 전체적인 추세와 국면(Regime)**을 읽기 위한 개인용 대시보드입니다.
 
-- **Backend:** Spring Boot 3.4 (Java 21) — FRED / Yahoo Finance / CNN Fear & Greed 주기 수집 + 캐시 + 국면 판정 API
+- **Backend:** Spring Boot 3.4 (Java 21) — FRED / Yahoo Finance / OECD 주기 수집 + 캐시 + 국면 판정 API
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS + `shadcn/ui` 컴포넌트 구조 + Recharts
 - **Design System:** `shadcn/ui` 클린 표준 (시맨틱 컬러 토큰, 라이트/다크 전환, `gap-*` 레이아웃, 고정폭 숫자 정렬)
 
@@ -19,7 +19,6 @@
 | **Yahoo Finance** | `^VIX`, `^MOVE`, `DX-Y.NYB`, `KRW=X`, `JPY=X`, `CNY=X` | 주식·채권 변동성 · 달러 강세 · 환율 압력 |
 | **Yahoo Finance** | `BZ=F`, `GC=F`, `HG=F`/`GC=F`, `RSP`/`SPY` | 브렌트유(유가는 브렌트로 통일) · 금 · 구리/금 비율 · 시장 폭(Breadth) |
 | **OECD** | 경기선행지수 G20 · 중국 (키 불필요) | 세계 성장 방향 (월간 추세) |
-| **CNN** | Fear & Greed JSON | 종합 투자 심리 지수 (0~100) |
 
 **핵심 7개**는 실질금리 · 달러인덱스 · 하이일드 스프레드 · 브렌트유 · 근원 PCE · 미국 고용 · OECD 경기선행지수이고, 나머지는 보조 지표로 표시합니다.
 

@@ -74,7 +74,7 @@ test('기준일 요약은 같은 지표를 한 번만 센다', () => {
   const brent = { key: 'BZ=F', asOfDate: `${year}-12-23`, changeLabel: '+1% (1D)', cached: true }
   const overview = {
     coreIndicators: [brent, { key: 'UNRATE', asOfDate: `${year}-11-01`, changeLabel: '0 (월간)' }],
-    auxiliaryIndicators: [{ key: 'CNN_FG', asOfDate: null, changeLabel: '-2pt (1D)' }],
+    auxiliaryIndicators: [{ key: 'EPUTRADE', asOfDate: null, changeLabel: '+5% (월간)' }],
     globalIndices: [{ key: '^GSPC', asOfDate: `${year}-12-22`, changeLabel: '+1% (1D)' }],
     macroFxCommodities: [brent],
     simulator: { drivers: [], reactions: [], themes: [{ ticker: 'XLK', asOfDate: null }] },
