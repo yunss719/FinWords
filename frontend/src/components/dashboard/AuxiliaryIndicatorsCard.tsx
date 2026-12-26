@@ -1,0 +1,79 @@
+import { AsOfDate, badgeVariant, CachedBadge, ChangeValue, Dot } from '@/components/dashboard/IndicatorMeta'
+import { HelpButton, SELECTED_ROW, SelectableLabel } from '@/components/dashboard/SectionTitle'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { cadenceOf } from '@/lib/asOf'
+import { cn } from '@/lib/utils'
+import type { IndicatorHelp, IndicatorSnapshot } from '@/types/macro'
+
+const hasChart = (_item: IndicatorSnapshot) => true
+
+interface AuxiliaryIndicatorsCardProps {
+  items: IndicatorSnapshot[]
+  selectedKey: string
+  onSelect: (key: string) => void
+  onOpenHelp: (help: IndicatorHelp) => void
+}
+
+export function AuxiliaryIndicatorsCard({ items, selectedKey, onSelect, onOpenHelp }: AuxiliaryIndicatorsCardProps) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">보조 지표</CardTitle>
+        <CardDescription>핵심 묶음에 넣지 않은 심리 · 정책 불확실성 지표</CardDescription>
+      </CardHeader>
+      <CardContent className="grid grid-cols-1 gap-x-6 gap-y-1 lg:grid-cols-2">
+        {items.map((item) => (
+          <div
+            key={item.key}
+            className={cn(
+              'relative flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors',
+              hasChart(item) && 'hover:bg-accent/60',
+              selectedKey === item.key && SELECTED_ROW
+            )}
+          >
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex items-center gap-1">
+                <SelectableLabel
+                  label={item.label}
+                  selected={hasChart(item) ? selectedKey === item.key : undefined}
+                  stretched
+                  onSelect={hasChart(item) ? () => onSelect(item.key) : undefined}
+                />
+                {item.help && (
+                  <HelpButton label={item.label} onClick={() => onOpenHelp(item.help!)} />
+                )}
+              </div>
+              <span className="text-muted-foreground truncate text-xs">{item.description}</span>
+              {!item.demo && (
+                <span className="text-muted-foreground text-[11px] tabular-nums">
+                  {item.positionBasis === 'SCORE_0_100'
+                    ? `지수 점수 ${item.formattedValue} / 100`
+                    : `최근 1년 중 ${item.percentile1Y}백분위`}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {item.demo ? (
+                <span className="text-muted-foreground text-xs">미수집</span>
+              ) : (
+                <>
+                  <div className="text-right">
+                    <div className="text-sm font-bold tabular-nums">{item.formattedValue}</div>
+                    <div className="flex flex-wrap items-center justify-end gap-1 text-[11px]">
+                      <ChangeValue changeLabel={item.changeLabel} />
+                      {item.asOfDate !== undefined && <Dot />}
+                      <AsOfDate date={item.asOfDate} cadence={cadenceOf(item.changeLabel)} />
+                      <CachedBadge cached={item.cached} fetchedAt={item.updatedAt} />
+                    </div>
+                  </div>
+                  <Badge variant={badgeVariant(item.signal)}>{item.signalText}</Badge>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}

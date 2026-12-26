@@ -1,0 +1,25 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: finwords-macro-backend
+  jackson:
+    time-zone: Asia/Seoul
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+macro:
+  fred:
+    api-key: ${FRED_API_KEY:}
+    base-url: https://api.stlouisfed.org/fred
+  yahoo:
+    base-url: https://query1.finance.yahoo.com
+  oecd:
+    base-url: https://sdmx.oecd.org/public/rest
+  refresh-cron: ${MACRO_REFRESH_CRON:0 30 6,7,9,16,22 * * MON-SAT}
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
