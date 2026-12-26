@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { Moon, RefreshCw, Sun } from 'lucide-react'
-import { fetchHistory, fetchOverview, refreshOverview } from '@/api/macroApi'
+import { fetchHistory, fetchOverview, isStaticMode, refreshOverview } from '@/api/macroApi'
 import { IndicatorHelpModal } from '@/components/dashboard/IndicatorHelpModal'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -194,8 +194,8 @@ export function App() {
             <span role="status" className="text-muted-foreground text-xs empty:hidden">
               {notice}
             </span>
-            {/* 선행 신호는 하루 한 번 따로 계산하므로 지표 새로고침과 상관이 없습니다. */}
-            {route !== 'leading' && (
+            {/* 선행 신호는 하루 한 번 따로 계산하고, 정적 배포는 스케줄로 갱신하므로 새로고침 버튼을 숨깁니다. */}
+            {route !== 'leading' && !isStaticMode && (
               <Button
                 variant="outline"
                 size="sm"
@@ -235,7 +235,11 @@ export function App() {
         ) : !overview && !loading ? (
           <ErrorNotice
             title="지표를 불러오지 못했습니다"
-            message={`${error ?? '응답이 비어 있습니다.'} — 백엔드가 실행 중인지 확인한 뒤 다시 시도해 주세요.`}
+            message={
+              isStaticMode
+                ? `${error ?? '응답이 비어 있습니다.'} — 잠시 후 다시 시도해 주세요.`
+                : `${error ?? '응답이 비어 있습니다.'} — 백엔드가 실행 중인지 확인한 뒤 다시 시도해 주세요.`
+            }
             onRetry={retryAll}
             className="bg-card min-h-72 rounded-xl border shadow-xs"
           />
