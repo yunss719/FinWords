@@ -46,6 +46,13 @@
 - **수집**: 화면을 처음 열 때 뒤에서 계산을 시작하고(약 10초), 결과는 메모리에 두었다가 매일 07:30(KST) 이후 첫 요청에서 새로 계산합니다. 실패하면 이전 결과를 유지하고 1분 뒤부터, 일부만 받으면 30분 뒤부터 다시 시도합니다.
 - **한계**: 2026-12-25 계산에서는 `참고용`이었고 단순 기준보다 낫다는 근거도 없었습니다. 지금의 대표 기업을 골라 과거를 본 결과라 생존 편향이 있고, `개선` 신호는 검증하지 않았습니다. 과거 성적은 앞날을 보장하지 않습니다.
 
+## 배포 주소 및 방식
+
+- **운영 URL:** https://finwords.by-yun.workers.dev/
+- **구성:** GitHub Actions + Cloudflare Workers Static Assets (`wrangler.jsonc`)
+- **갱신 방식:** `.github/workflows/deploy-cloudflare.yml`이 스케줄(KST 화~토 06:40·07:40, 평일 16:40·22:40) · `main` 푸시 · 수동 실행(`workflow_dispatch`)마다 백엔드 정적 스냅샷(`--macro.export-dir`)을 추출해 프론트엔드(`VITE_STATIC_MODE=true`) 빌드 결과와 함께 업로드합니다.
+- **필요 GitHub Secrets:** `FRED_API_KEY`, `CLOUDFLARE_API_TOKEN` (`Account → Workers Scripts → Edit`), `CLOUDFLARE_ACCOUNT_ID`
+
 ## M8 구동 방법
 
 ### 1. 환경변수 준비
