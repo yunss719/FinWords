@@ -197,7 +197,8 @@ function CompanyTable({ sectors, asOfDate }: { sectors: LeadingSector[]; asOfDat
         </CardDescription>
       </CardHeader>
       <CardContent className="px-3 sm:px-5">
-        <table className="w-full border-collapse text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="text-muted-foreground border-b text-xs">
               <th scope="col" className="px-1 py-2 text-left font-medium sm:px-2">
@@ -230,7 +231,8 @@ function CompanyTable({ sectors, asOfDate }: { sectors: LeadingSector[]; asOfDat
               ))}
             </tbody>
           ))}
-        </table>
+          </table>
+        </div>
       </CardContent>
     </Card>
   )
