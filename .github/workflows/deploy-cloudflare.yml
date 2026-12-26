@@ -1,0 +1,77 @@
+name: Deploy Cloudflare Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    # KST 기준 화~토 06:40/07:40(미장 마감), 평일 16:40(한국장 마감), 22:40(미국 지표 발표)
+    - cron: '40 21,22 * * 0-5'
+    - cron: '40 7,13 * * 1-5'
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: cloudflare-pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build backend exporter jar
+        run: gradle --no-daemon -p backend bootJar
+
+      - name: Export macro and leading static snapshots
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          TZ: Asia/Seoul
+        run: |
+          rm -rf frontend/public/data
+          java -Xmx512m -Duser.timezone=Asia/Seoul \
+            -jar backend/build/libs/finwords-macro-backend-0.1.0-SNAPSHOT.jar \
+            --spring.main.web-application-type=none \
+            --macro.export-dir="${GITHUB_WORKSPACE}/frontend/public/data" \
+            --macro.export-fail-on-demo=true
+
+      - name: Verify exported snapshot files
+        run: |
+          test -s frontend/public/data/overview.json
+          test -s frontend/public/data/leading.json
+          ls -1 frontend/public/data/history/*.json | wc -l
+
+      - name: Test and build frontend in static mode
+        working-directory: frontend
+        env:
+          VITE_STATIC_MODE: 'true'
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy frontend/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'finwords' }} --branch=main
