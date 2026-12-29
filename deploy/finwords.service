@@ -1,0 +1,24 @@
+# M8 관리자판 (systemd 사용자 서비스). scripts/deploy-m8.sh가 설치합니다.
+[Unit]
+Description=FinWords admin dashboard (Tailscale only)
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=@REPO@/.env
+Environment=TZ=Asia/Seoul
+Environment=SERVER_PORT=5173
+# 부팅 직후에는 Tailscale 주소가 아직 없을 수 있습니다. 주소 없이 시작하면 외부 API만 헛되이 부르고 실패합니다.
+ExecStartPre=/bin/sh -c 'until ip -4 addr show tailscale0 2>/dev/null | grep -q "@ADDRESS@/"; do sleep 2; done'
+ExecStart=@JAVA@ -Xms128m -Xmx512m -Duser.timezone=Asia/Seoul -jar @APP@/app.jar \
+    --server.address=@ADDRESS@ \
+    --server.compression.enabled=true \
+    --spring.web.resources.static-locations=file:@APP@/web/
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=30
+# 자바는 SIGTERM으로 정상 종료하면 143을 돌려줍니다.
+SuccessExitStatus=143
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

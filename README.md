@@ -2,7 +2,7 @@
 
 금리·물가·신용·무역정책·변동성·글로벌 지수를 한 화면에서 추적해 **시장의 전체적인 추세와 국면(Regime)**을 읽기 위한 개인용 대시보드입니다.
 
-- **Backend:** Spring Boot 3.4 (Java 21) — FRED / Yahoo Finance / OECD 주기 수집 + 캐시 + 국면 판정 API
+- **Backend:** Spring Boot 3.4 (Java 21) — 미국 재무부 / 뉴욕 연은 / 노동통계국 / FRED / Yahoo Finance / OECD 주기 수집 + 캐시 + 국면 판정 API
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS + `shadcn/ui` 컴포넌트 구조 + Recharts
 - **Design System:** `shadcn/ui` 클린 표준 (시맨틱 컬러 토큰, 라이트/다크 전환, `gap-*` 레이아웃, 고정폭 숫자 정렬)
 
@@ -10,15 +10,17 @@
 
 | 소스 | 지표 | 용도 |
 |---|---|---|
-| **FRED** | `DGS10`, `DGS2`, `DFEDTARU`, `DFII10`, `T10Y2Y` | 할인율 · 기준금리 상단과 2년물의 차이(정책 기대) · 실질금리 · 장단기 금리차 |
+| **미국 재무부** · **뉴욕 연은** | `DGS10`, `DGS2`, `DFII10`, `T10Y2Y`, `T10YIE` · `DFEDTARU` | 할인율 · 기준금리 상단과 2년물의 차이(정책 기대) · 실질금리 · 장단기 금리차 |
 | **FRED** | `BAMLH0A0HYM2`, `NFCI` | 하이일드 신용스프레드 · 금융여건(유동성) |
-| **FRED** | `ICSA`, `UNRATE`, `PAYEMS` | 주간 신규 실업수당 · 실업률 · 비농업 고용 3개월 평균 증감 |
-| **FRED** | `CPIAUCSL`, `PCEPILFE` | CPI · 근원 PCE (전년비) |
+| **FRED** · **미국 노동통계국** | `ICSA` · `UNRATE`, `PAYEMS` | 주간 신규 실업수당 · 실업률 · 비농업 고용 3개월 평균 증감 |
+| **미국 노동통계국** · **FRED** | `CPIAUCSL` · `PCEPILFE` | CPI · 근원 PCE (전년비) |
 | **FRED** | `EPUTRADE` | 무역·관세 정책 불확실성 |
 | **Yahoo Finance** | `^GSPC`, `^IXIC`, `^KS11`, `^SOX` | 미국·한국·반도체 대표 지수 추세 |
 | **Yahoo Finance** | `^VIX`, `^MOVE`, `DX-Y.NYB`, `KRW=X`, `JPY=X`, `CNY=X` | 주식·채권 변동성 · 달러 강세 · 환율 압력 |
 | **Yahoo Finance** | `BZ=F`, `GC=F`, `HG=F`/`GC=F`, `RSP`/`SPY` | 브렌트유(유가는 브렌트로 통일) · 금 · 구리/금 비율 · 시장 폭(Breadth) |
 | **OECD** | 경기선행지수 G20 · 중국 (키 불필요) | 세계 성장 방향 (월간 추세) |
+
+재무부·뉴욕 연은·노동통계국 지표 9개는 발표 기관에서 먼저 받고, 받지 못한 지표만 FRED에서 받습니다. 지표 이름은 FRED 코드를 그대로 쓰고, 실제로 받은 곳은 응답의 `source`에 표시합니다.
 
 **핵심 7개**는 실질금리 · 달러인덱스 · 하이일드 스프레드 · 브렌트유 · 근원 PCE · 미국 고용 · OECD 경기선행지수이고, 나머지는 보조 지표로 표시합니다.
 
@@ -46,37 +48,40 @@
 - **수집**: 화면을 처음 열 때 뒤에서 계산을 시작하고(약 10초), 결과는 메모리에 두었다가 매일 07:30(KST) 이후 첫 요청에서 새로 계산합니다. 실패하면 이전 결과를 유지하고 1분 뒤부터, 일부만 받으면 30분 뒤부터 다시 시도합니다.
 - **한계**: 2026-12-25 계산에서는 `참고용`이었고 단순 기준보다 낫다는 근거도 없었습니다. 지금의 대표 기업을 골라 과거를 본 결과라 생존 편향이 있고, `개선` 신호는 검증하지 않았습니다. 과거 성적은 앞날을 보장하지 않습니다.
 
-## 배포 주소 및 방식
+## 실행 위치
 
-- **운영 URL:** https://finwords.by-yun.workers.dev/
-- **구성:** GitHub Actions + Cloudflare Workers Static Assets (`wrangler.jsonc`)
-- **갱신 방식:** `.github/workflows/deploy-cloudflare.yml`이 스케줄(KST 화~토 06:40·07:40, 평일 16:40·22:40) · `main` 푸시 · 수동 실행(`workflow_dispatch`)마다 백엔드 정적 스냅샷(`--macro.export-dir`)을 추출해 프론트엔드(`VITE_STATIC_MODE=true`) 빌드 결과와 함께 업로드합니다.
-- **필요 GitHub Secrets:** `FRED_API_KEY`, `CLOUDFLARE_API_TOKEN` (`Account → Workers Scripts → Edit`), `CLOUDFLARE_ACCOUNT_ID`
+- **관리자판:** M8에서 사용자 서비스(`finwords.service`)로 실행하고 **Tailscale 주소에만** 엽니다. 같은 tailnet에 로그인한 기기에서 `http://<M8의 Tailscale IP>:5173/`으로 접속합니다. 인터넷과 집 안 네트워크에는 열리지 않습니다.
+- **공개판:** 아직 없습니다. 현재 수집 소스에는 외부 공개가 금지된 데이터가 있어 그대로 공개하면 안 됩니다. (`향후계획.md` 5·6절)
+- **Cloudflare 배포:** 2026-12-29에 Worker를 지우고 `.github/workflows/deploy-cloudflare.yml`을 GitHub에서 비활성화했습니다. 다시 켜면 현재 데이터가 공개되므로 공개판 전환 전에는 켜지 않습니다.
 
 ## M8 구동 방법
 
 ### 1. 환경변수 준비
 ```bash
 cp .env.example .env
-# .env 파일에 FRED_API_KEY 및 CORS_ALLOWED_ORIGINS(Cloudflare 도메인) 입력
+# .env 파일에 FRED_API_KEY 입력
 ```
 
-### 2-A. Docker Compose로 한 번에 실행 (권장 · M8 + Cloudflare Tunnel)
+### 2-A. 사용자 서비스로 실행 (현재 방식)
+```bash
+scripts/deploy-m8.sh                      # 테스트·빌드 후 설치하고 다시 시작 (코드를 바꾼 뒤에도 같은 명령)
+systemctl --user status finwords          # 상태
+journalctl --user -u finwords -n 50       # 로그
+systemctl --user disable --now finwords   # 중지
+```
+- Java 21, Gradle, Node 22, Tailscale이 필요합니다. 스프링 부트가 화면과 API를 함께 제공하므로 Docker나 nginx는 쓰지 않습니다.
+- 재부팅하면 자동으로 시작하고, 비정상 종료되면 30초 뒤 다시 시작합니다.
+- 실행 파일은 `~/.local/share/finwords`에 복사해 두므로 저장소에서 작업해도 영향을 주지 않습니다. `.env`는 저장소의 파일을 읽습니다.
+
+### 2-B. Docker Compose로 실행 (대안)
 ```bash
 docker compose up -d --build
 ```
 - 모든 시간대는 `Asia/Seoul`(KST) 기준으로 통일됩니다.
-- 컨테이너 포트는 `127.0.0.1:5173`(프론트) · `127.0.0.1:8080`(백엔드)로만 열려 있어 Cloudflare Tunnel(`cloudflared`) 연결에 안전합니다.
-- Cloudflare Tunnel ingress 예시:
-  ```yaml
-  ingress:
-    - hostname: macro.example.com
-      service: http://127.0.0.1:5173
-    - service: http_status:404
-  ```
+- 컨테이너 포트는 `127.0.0.1:5173`(프론트) · `127.0.0.1:8080`(백엔드)로만 열립니다.
 - 변화량 기준: 이미 일간(`1d`) 시계열을 한 번에 받아 캐싱하므로 **추가 API 호출이나 리소스 부담 없이** 일간 지표는 **`1D`(직전 거래일 대비)**로 계산합니다. 주간(`NFCI`, `ICSA`)·월간(`EPUTRADE`, `CPI`) 지표는 발표 주기에 맞게 표기합니다.
 
-### 2-B. 로컬 개발 실행
+### 2-C. 로컬 개발 실행
 ```bash
 # Backend (Java 21 + Gradle 필요)
 cd backend
