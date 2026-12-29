@@ -1,8 +1,11 @@
 package com.finwords.macro.service;
 
 import com.finwords.macro.client.FetchLimiter;
+import com.finwords.macro.client.BlsClient;
 import com.finwords.macro.client.FredClient;
+import com.finwords.macro.client.NyFedRateClient;
 import com.finwords.macro.client.OecdCliClient;
+import com.finwords.macro.client.TreasuryYieldClient;
 import com.finwords.macro.client.YahooFinanceClient;
 import com.finwords.macro.model.HistoryResponse;
 import com.finwords.macro.model.IndicatorDetail;
@@ -22,6 +25,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,11 +61,17 @@ public class MacroDataService {
     static final String NOT_COLLECTED = "미수집";
     static final String CONTRACT_ROLLED = "월물 교체";
 
-    private static final List<String> FRED_SERIES = List.of(
-            "DGS10", "DGS2", "DFEDTARU", "DFII10", "T10Y2Y", "T10YIE", "BAMLH0A0HYM2", "NFCI", "ICSA");
+    private static final List<String> FRED_SERIES = List.of("BAMLH0A0HYM2", "NFCI", "ICSA");
 
-    /** 전년비·3개월 평균을 계산하느라 더 길게 받는 월간 지표 */
-    private static final List<String> DERIVED_FRED_SERIES = List.of("CPIAUCSL", "PCEPILFE", "UNRATE", "PAYEMS");
+    /** 발표 기관에서 먼저 받고, 받지 못한 것만 FRED에서 받는 지표 -> 기관 이름 */
+    private static final Map<String, String> OFFICIAL_SOURCES = Map.of(
+            "DGS10", "미국 재무부", "DGS2", "미국 재무부", "DFII10", "미국 재무부",
+            "T10Y2Y", "미국 재무부", "T10YIE", "미국 재무부",
+            "DFEDTARU", "뉴욕 연은",
+            "CPIAUCSL", "미국 노동통계국", "UNRATE", "미국 노동통계국", "PAYEMS", "미국 노동통계국");
+
+    /** 위 지표 중 전년비·3개월 평균을 계산하느라 더 길게 받는 월간 지표 */
+    private static final Set<String> DERIVED_SERIES = Set.of("CPIAUCSL", "UNRATE", "PAYEMS");
 
     private static final List<String> FUTURES = List.of("BZ=F", "GC=F", "HG=F");
 
@@ -103,6 +113,9 @@ public class MacroDataService {
     private final FredClient fredClient;
     private final YahooFinanceClient yahooClient;
     private final OecdCliClient oecdClient;
+    private final TreasuryYieldClient treasuryClient;
+    private final NyFedRateClient nyFedClient;
+    private final BlsClient blsClient;
     private final MacroRegimeService regimeService;
     private final MacroSimulatorService simulatorService;
 
@@ -110,6 +123,8 @@ public class MacroDataService {
     private final Map<String, Boolean> liveFlag = new ConcurrentHashMap<>();
     private final Map<String, Boolean> cachedFlag = new ConcurrentHashMap<>();
     private final Map<String, String> lastFetchedAt = new ConcurrentHashMap<>();
+    /** 지금 보관 중인 값을 실제로 받아 온 곳. 원 기관 대신 FRED에서 받았으면 FRED입니다. */
+    private final Map<String, String> sourceOf = new ConcurrentHashMap<>();
     /** 마지막 1일 변화가 월물 교체 갭인 선물(과 그 비율) -> 교체가 확인된 거래일 */
     private final Map<String, String> rolledOver = new ConcurrentHashMap<>();
     /** 이번 갱신에서 실제로 시도한 시리즈의 결과. 파생 비율과 호출을 건너뛴 OECD는 넣지 않습니다. */
@@ -124,18 +139,26 @@ public class MacroDataService {
 
     /** 한 번의 갱신에서 외부로부터 받은 원자료 */
     private record Fetched(
-            Map<String, List<IndicatorPoint>> series, Map<String, YahooFinanceClient.Rollover> rollovers) {}
+            Map<String, List<IndicatorPoint>> series,
+            Map<String, YahooFinanceClient.Rollover> rollovers,
+            Set<String> official) {}
 
     public MacroDataService(
             FredClient fredClient,
             YahooFinanceClient yahooClient,
             OecdCliClient oecdClient,
+            TreasuryYieldClient treasuryClient,
+            NyFedRateClient nyFedClient,
+            BlsClient blsClient,
             MacroRegimeService regimeService,
             MacroSimulatorService simulatorService
     ) {
         this.fredClient = fredClient;
         this.yahooClient = yahooClient;
         this.oecdClient = oecdClient;
+        this.treasuryClient = treasuryClient;
+        this.nyFedClient = nyFedClient;
+        this.blsClient = blsClient;
         this.regimeService = regimeService;
         this.simulatorService = simulatorService;
     }
@@ -170,17 +193,24 @@ public class MacroDataService {
         LocalDate derivedStart = oneYearAgo.minusMonths(15);
         Fetched fetched = fetchAll(oneYearAgo, derivedStart);
         cycle.clear();
+        OFFICIAL_SOURCES.forEach((key, agency) -> {
+            if (fetched.official().contains(key)) {
+                sourceOf.put(key, agency);
+            } else if (!fetched.series().get(key).isEmpty()) {
+                sourceOf.put(key, "FRED");
+            }
+        });
 
-        // FRED series
-        double dgs10 = loadFred("DGS10", fetched, 4.38, 0.04, now);
-        double dgs2 = loadFred("DGS2", fetched, 4.12, 0.03, now);
-        double fedUpper = loadFred("DFEDTARU", fetched, 4.25, 0.0, now);
-        double dfii10 = loadFred("DFII10", fetched, 2.04, 0.03, now);
-        double t10y2y = loadFred("T10Y2Y", fetched, 0.26, 0.04, now);
-        double t10yie = loadFred("T10YIE", fetched, 2.34, 0.03, now);
-        double hySpread = loadFred("BAMLH0A0HYM2", fetched, 3.12, 0.06, now);
-        double nfci = loadFred("NFCI", fetched, -0.48, 0.02, now);
-        double icsa = loadFred("ICSA", fetched, 218000, 3500, now);
+        // 발표 기관(재무부·뉴욕 연은·노동통계국)과 FRED 통계
+        double dgs10 = loadStat("DGS10", fetched, 4.38, 0.04, now);
+        double dgs2 = loadStat("DGS2", fetched, 4.12, 0.03, now);
+        double fedUpper = loadStat("DFEDTARU", fetched, 4.25, 0.0, now);
+        double dfii10 = loadStat("DFII10", fetched, 2.04, 0.03, now);
+        double t10y2y = loadStat("T10Y2Y", fetched, 0.26, 0.04, now);
+        double t10yie = loadStat("T10YIE", fetched, 2.34, 0.03, now);
+        double hySpread = loadStat("BAMLH0A0HYM2", fetched, 3.12, 0.06, now);
+        double nfci = loadStat("NFCI", fetched, -0.48, 0.02, now);
+        double icsa = loadStat("ICSA", fetched, 218000, 3500, now);
         double eputrade = loadSeries("EPUTRADE", fetched.series().get("EPUTRADE"),
                 points -> {
                     tradeBands = MacroThresholds.TradeBands.from(points);
@@ -271,7 +301,7 @@ public class MacroDataService {
         MacroThresholds.Signal cliSignal = MacroThresholds.leadingIndicator(cliG20, prevDelta("OECD_CLI_G20", 0.0));
 
         List<IndicatorSnapshot> core = List.of(
-                snapshot("DFII10", "미 10년 실질금리", "금리", "FRED", dfii10, "%", "%.2f%%",
+                snapshot("DFII10", "미 10년 실질금리", "금리", source("DFII10"), dfii10, "%", "%.2f%%",
                         prevDelta("DFII10", 0.03), "bp", 100.0, "1D",
                         realYieldSignal.level(), realYieldSignal.text(),
                         "세계 자산 가격의 할인율 · 성장주에 가장 민감", now),
@@ -291,7 +321,7 @@ public class MacroDataService {
                         prevDelta("PCEPILFE", 0.0), "%p", 1.0, "월간",
                         pceSignal.level(), pceSignal.text(),
                         "연준이 가장 중시하는 물가 · 목표는 2%", now),
-                withDetail(snapshot("UNRATE", "미국 고용 (실업률)", "고용", "FRED", unrate, "%", "%.1f%%",
+                withDetail(snapshot("UNRATE", "미국 고용 (실업률)", "고용", source("UNRATE"), unrate, "%", "%.1f%%",
                         prevDelta("UNRATE", 0.0), "%p", 1.0, "월간",
                         laborSignal.level(), laborSignal.text(),
                         "실업률과 비농업 고용 증감으로 보는 실물 경기", now),
@@ -306,17 +336,17 @@ public class MacroDataService {
         );
 
         List<IndicatorSnapshot> auxiliary = List.of(
-                snapshot("DGS10", "미 10년물 금리", "금리", "FRED", dgs10, "%", "%.2f%%",
+                snapshot("DGS10", "미 10년물 금리", "금리", source("DGS10"), dgs10, "%", "%.2f%%",
                         prevDelta("DGS10", 0.04), "bp", 100.0, "1D",
                         dgs10 >= 4.5 ? "WARNING" : "NEUTRAL", dgs10 >= 4.5 ? "주의" : "보통",
                         "주식 밸류에이션 할인율의 핵심 기준", now),
-                withDetail(snapshot("DGS2", "미 2년물 금리", "금리", "FRED", dgs2, "%", "%.2f%%",
+                withDetail(snapshot("DGS2", "미 2년물 금리", "금리", source("DGS2"), dgs2, "%", "%.2f%%",
                         prevDelta("DGS2", 0.02), "bp", 100.0, "1D",
                         policySignal.level(), policySignal.text(),
                         signed("기준금리 상단보다 %+.0fbp", (dgs2 - fedUpper) * 100.0) + " · 1~2년 정책 기대", now),
                         "DFEDTARU", "연준 기준금리 상단", String.format(Locale.US, "%.2f%%", fedUpper),
                         changeLabel("DFEDTARU", "1D", "%+.0fbp", prevDelta("DFEDTARU", 0.0) * 100.0)),
-                snapshot("T10Y2Y", "장단기 금리차 (10Y-2Y)", "금리", "FRED", t10y2y, "%p", "%+.2f%%p",
+                snapshot("T10Y2Y", "장단기 금리차 (10Y-2Y)", "금리", source("T10Y2Y"), t10y2y, "%p", "%+.2f%%p",
                         prevDelta("T10Y2Y", 0.02), "bp", 100.0, "1D",
                         t10y2y < 0 ? "WARNING" : "POSITIVE", t10y2y < 0 ? "역전" : "안정",
                         "경기 침체 우려와 정책 전환 신호", now),
@@ -340,7 +370,7 @@ public class MacroDataService {
                         prevPct("EPUTRADE", 12.0), "%", 1.0, "월간",
                         tradeSignal.level(), tradeSignal.text(),
                         tradeSignal.rule(), now),
-                snapshot("CPIAUCSL", "소비자물가 (CPI 전년비)", "물가", "FRED", cpiYoY, "%", "%.1f%%",
+                snapshot("CPIAUCSL", "소비자물가 (CPI 전년비)", "물가", source("CPIAUCSL"), cpiYoY, "%", "%.1f%%",
                         prevDelta("CPIAUCSL", 0.0), "%p", 1.0, "월간",
                         cpiYoY >= MacroThresholds.CPI_HIGH ? "WARNING" : "POSITIVE", cpiYoY >= MacroThresholds.CPI_HIGH ? "주의" : "안정",
                         "월간 발표 · 소비자가 체감하는 물가 상승률", now)
@@ -569,9 +599,13 @@ public class MacroDataService {
      * 화면용 상태는 여러 스레드가 함께 고치지 않습니다.
      */
     private Fetched fetchAll(LocalDate oneYearAgo, LocalDate derivedStart) {
+        List<Supplier<Map<String, List<IndicatorPoint>>>> agencies = List.of(
+                () -> treasuryClient.fetch(oneYearAgo),
+                () -> nyFedClient.fetch(oneYearAgo),
+                () -> blsClient.fetch(derivedStart));
         Map<String, Supplier<List<IndicatorPoint>>> jobs = new LinkedHashMap<>();
         FRED_SERIES.forEach(id -> jobs.put(id, () -> fredClient.fetchSeries(id, oneYearAgo)));
-        DERIVED_FRED_SERIES.forEach(id -> jobs.put(id, () -> fredClient.fetchSeries(id, derivedStart)));
+        jobs.put("PCEPILFE", () -> fredClient.fetchSeries("PCEPILFE", derivedStart));
         jobs.put("EPUTRADE", () -> fredClient.fetchSeries(
                 "EPUTRADE", oneYearAgo.minusYears(MacroThresholds.TRADE_UNCERTAINTY_YEARS - 1L)));
         YAHOO_SYMBOLS.forEach(symbol -> jobs.put(symbol, () -> yahooClient.fetchChart(symbol, "1y")));
@@ -588,24 +622,44 @@ public class MacroDataService {
         }));
 
         Map<String, List<IndicatorPoint>> series = new LinkedHashMap<>();
+        Set<String> official = new HashSet<>();
         try (ExecutorService pool = Executors.newFixedThreadPool(FETCH_THREADS)) {
+            List<Future<Map<String, List<IndicatorPoint>>>> agencyFutures = agencies.stream()
+                    .map(job -> pool.submit(() -> FetchLimiter.call(job))).toList();
             Map<String, Future<List<IndicatorPoint>>> futures = new LinkedHashMap<>();
             jobs.forEach((key, job) -> futures.put(key, pool.submit(() -> FetchLimiter.call(job))));
-            futures.forEach((key, future) -> series.put(key, resultOf(key, future)));
+
+            agencyFutures.forEach(future -> resultOf("official source", future, Map.<String, List<IndicatorPoint>>of())
+                    .forEach((key, points) -> {
+                        if (OFFICIAL_SOURCES.containsKey(key) && !points.isEmpty()) {
+                            series.put(key, points);
+                            official.add(key);
+                        }
+                    }));
+            OFFICIAL_SOURCES.keySet().stream().filter(key -> !official.contains(key)).forEach(key -> {
+                log.warn("{} unavailable from {}, falling back to FRED", key, OFFICIAL_SOURCES.get(key));
+                LocalDate start = DERIVED_SERIES.contains(key) ? derivedStart : oneYearAgo;
+                futures.put(key, pool.submit(() -> FetchLimiter.call(() -> fredClient.fetchSeries(key, start))));
+            });
+            futures.forEach((key, future) -> series.put(key, resultOf(key, future, List.of())));
         }
-        return new Fetched(series, rollovers);
+        return new Fetched(series, rollovers, official);
     }
 
-    private static List<IndicatorPoint> resultOf(String key, Future<List<IndicatorPoint>> future) {
+    private static <T> T resultOf(String key, Future<T> future, T fallback) {
         try {
             return future.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return List.of();
+            return fallback;
         } catch (ExecutionException e) {
             log.warn("Fetch failed for {}: {}", key, e.getCause().toString());
-            return List.of();
+            return fallback;
         }
+    }
+
+    private String source(String key) {
+        return sourceOf.getOrDefault(key, OFFICIAL_SOURCES.get(key));
     }
 
     private RefreshStatus refreshStatus(String now) {
@@ -641,7 +695,7 @@ public class MacroDataService {
         }
     }
 
-    private double loadFred(String seriesId, Fetched fetched, double demoBase, double demoVol, String now) {
+    private double loadStat(String seriesId, Fetched fetched, double demoBase, double demoVol, String now) {
         return loadSeries(seriesId, fetched.series().get(seriesId), UnaryOperator.identity(),
                 buildDemoSeries(seriesId, demoBase, demoVol, 240), now);
     }

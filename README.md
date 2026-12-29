@@ -2,7 +2,7 @@
 
 금리·물가·신용·무역정책·변동성·글로벌 지수를 한 화면에서 추적해 **시장의 전체적인 추세와 국면(Regime)**을 읽기 위한 개인용 대시보드입니다.
 
-- **Backend:** Spring Boot 3.4 (Java 21) — FRED / Yahoo Finance / OECD 주기 수집 + 캐시 + 국면 판정 API
+- **Backend:** Spring Boot 3.4 (Java 21) — 미국 재무부 / 뉴욕 연은 / 노동통계국 / FRED / Yahoo Finance / OECD 주기 수집 + 캐시 + 국면 판정 API
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS + `shadcn/ui` 컴포넌트 구조 + Recharts
 - **Design System:** `shadcn/ui` 클린 표준 (시맨틱 컬러 토큰, 라이트/다크 전환, `gap-*` 레이아웃, 고정폭 숫자 정렬)
 
@@ -10,15 +10,17 @@
 
 | 소스 | 지표 | 용도 |
 |---|---|---|
-| **FRED** | `DGS10`, `DGS2`, `DFEDTARU`, `DFII10`, `T10Y2Y` | 할인율 · 기준금리 상단과 2년물의 차이(정책 기대) · 실질금리 · 장단기 금리차 |
+| **미국 재무부** · **뉴욕 연은** | `DGS10`, `DGS2`, `DFII10`, `T10Y2Y`, `T10YIE` · `DFEDTARU` | 할인율 · 기준금리 상단과 2년물의 차이(정책 기대) · 실질금리 · 장단기 금리차 |
 | **FRED** | `BAMLH0A0HYM2`, `NFCI` | 하이일드 신용스프레드 · 금융여건(유동성) |
-| **FRED** | `ICSA`, `UNRATE`, `PAYEMS` | 주간 신규 실업수당 · 실업률 · 비농업 고용 3개월 평균 증감 |
-| **FRED** | `CPIAUCSL`, `PCEPILFE` | CPI · 근원 PCE (전년비) |
+| **FRED** · **미국 노동통계국** | `ICSA` · `UNRATE`, `PAYEMS` | 주간 신규 실업수당 · 실업률 · 비농업 고용 3개월 평균 증감 |
+| **미국 노동통계국** · **FRED** | `CPIAUCSL` · `PCEPILFE` | CPI · 근원 PCE (전년비) |
 | **FRED** | `EPUTRADE` | 무역·관세 정책 불확실성 |
 | **Yahoo Finance** | `^GSPC`, `^IXIC`, `^KS11`, `^SOX` | 미국·한국·반도체 대표 지수 추세 |
 | **Yahoo Finance** | `^VIX`, `^MOVE`, `DX-Y.NYB`, `KRW=X`, `JPY=X`, `CNY=X` | 주식·채권 변동성 · 달러 강세 · 환율 압력 |
 | **Yahoo Finance** | `BZ=F`, `GC=F`, `HG=F`/`GC=F`, `RSP`/`SPY` | 브렌트유(유가는 브렌트로 통일) · 금 · 구리/금 비율 · 시장 폭(Breadth) |
 | **OECD** | 경기선행지수 G20 · 중국 (키 불필요) | 세계 성장 방향 (월간 추세) |
+
+재무부·뉴욕 연은·노동통계국 지표 9개는 발표 기관에서 먼저 받고, 받지 못한 지표만 FRED에서 받습니다. 지표 이름은 FRED 코드를 그대로 쓰고, 실제로 받은 곳은 응답의 `source`에 표시합니다.
 
 **핵심 7개**는 실질금리 · 달러인덱스 · 하이일드 스프레드 · 브렌트유 · 근원 PCE · 미국 고용 · OECD 경기선행지수이고, 나머지는 보조 지표로 표시합니다.
 

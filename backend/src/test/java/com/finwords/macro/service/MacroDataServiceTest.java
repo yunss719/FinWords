@@ -10,8 +10,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.finwords.macro.client.BlsClient;
 import com.finwords.macro.client.FredClient;
+import com.finwords.macro.client.NyFedRateClient;
 import com.finwords.macro.client.OecdCliClient;
+import com.finwords.macro.client.TreasuryYieldClient;
 import com.finwords.macro.client.YahooFinanceClient;
 import com.finwords.macro.client.YahooFinanceClient.Rollover;
 import com.finwords.macro.model.IndicatorPoint;
@@ -35,6 +38,10 @@ class MacroDataServiceTest {
     private final FredClient fred = mock(FredClient.class);
     private final YahooFinanceClient yahoo = mock(YahooFinanceClient.class);
     private final OecdCliClient oecd = mock(OecdCliClient.class);
+    // 따로 정하지 않으면 빈 맵을 돌려주므로, 기존 테스트는 모두 FRED로 넘어가는 경로를 지납니다.
+    private final TreasuryYieldClient treasury = mock(TreasuryYieldClient.class);
+    private final NyFedRateClient nyFed = mock(NyFedRateClient.class);
+    private final BlsClient bls = mock(BlsClient.class);
     private MacroDataService service;
 
     @BeforeEach
@@ -43,7 +50,7 @@ class MacroDataServiceTest {
         when(yahoo.fetchChart(anyString(), anyString())).thenReturn(List.of());
         when(oecd.fetch(any())).thenReturn(Map.of());
         service = new MacroDataService(
-                fred, yahoo, oecd, new MacroRegimeService(), new MacroSimulatorService());
+                fred, yahoo, oecd, treasury, nyFed, bls, new MacroRegimeService(), new MacroSimulatorService());
     }
 
     @Test
@@ -60,6 +67,48 @@ class MacroDataServiceTest {
             assertThat(i.asOfDate()).isNull();
             assertThat(i.help()).isNotNull();
         });
+    }
+
+    @Test
+    void officialSourcesComeFirstAndOnlyGapsGoToFred() {
+        List<IndicatorPoint> real = List.of(new IndicatorPoint("2026-12-24", 2.8), new IndicatorPoint("2026-12-28", 2.9));
+        when(treasury.fetch(any())).thenReturn(Map.of("DFII10", real, "DGS2", List.of()));
+        when(bls.fetch(any())).thenReturn(Map.of("CPIAUCSL", monthly(28, i -> 300 * Math.pow(1.002, i))));
+        when(nyFed.fetch(any())).thenThrow(new IllegalStateException("down"));
+        when(fred.fetchSeries(eq("DGS2"), any())).thenReturn(real);
+        when(fred.fetchSeries(eq("DFEDTARU"), any())).thenReturn(real);
+        MarketOverviewResponse overview = service.refreshAll(true);
+
+        IndicatorSnapshot realYield = find(overview.coreIndicators(), "DFII10");
+        assertThat(realYield.source()).isEqualTo("미국 재무부");
+        assertThat(realYield.value()).isEqualTo(2.9);
+        assertThat(realYield.demo()).isFalse();
+        IndicatorSnapshot cpi = find(overview.auxiliaryIndicators(), "CPIAUCSL");
+        assertThat(cpi.source()).isEqualTo("미국 노동통계국");
+        assertThat(cpi.value()).isCloseTo((Math.pow(1.002, 12) - 1) * 100, within(1e-6)); // 원지수가 아니라 전년비
+        IndicatorSnapshot twoYear = find(overview.auxiliaryIndicators(), "DGS2");
+        assertThat(twoYear.source()).isEqualTo("FRED");
+        assertThat(twoYear.demo()).isFalse(); // 보조 값인 기준금리도 FRED로 채워졌습니다.
+        verify(fred, never()).fetchSeries(eq("DFII10"), any());
+        verify(fred, never()).fetchSeries(eq("CPIAUCSL"), any());
+        // 4개 성공(실질금리·CPI·2년·기준금리), 전체 시도 수는 소스를 바꾸기 전과 같습니다.
+        assertThat(overview.refresh().succeeded()).isEqualTo(4);
+        assertThat(overview.refresh().succeeded() + overview.refresh().missing()).isEqualTo(56);
+    }
+
+    @Test
+    void cachedValueKeepsTheSourceItCameFrom() {
+        List<IndicatorPoint> real = List.of(new IndicatorPoint("2026-12-24", 2.8), new IndicatorPoint("2026-12-28", 2.9));
+        when(treasury.fetch(any())).thenReturn(Map.of("DFII10", real)).thenReturn(Map.of());
+        service.refreshAll(true);
+        IndicatorSnapshot cached = find(service.refreshAll(true).coreIndicators(), "DFII10");
+        assertThat(cached.cached()).isTrue();
+        assertThat(cached.source()).isEqualTo("미국 재무부");
+
+        when(fred.fetchSeries(eq("DFII10"), any())).thenReturn(real);
+        IndicatorSnapshot fallback = find(service.refreshAll(true).coreIndicators(), "DFII10");
+        assertThat(fallback.cached()).isFalse();
+        assertThat(fallback.source()).isEqualTo("FRED");
     }
 
     @Test

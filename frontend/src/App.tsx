@@ -48,6 +48,35 @@ const PAGES: Record<Route, { label: string; description: string }> = {
   },
 }
 
+/** 각 기관이 이용 조건으로 요구하는 고지문이라 원문 그대로 둡니다. */
+function SourceNotices() {
+  return (
+    <div lang="en" className="w-full space-y-1 text-[11px] leading-relaxed">
+      <p>
+        This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St.
+        Louis.{' '}
+        <a
+          href="https://fred.stlouisfed.org/docs/api/terms_of_use.html"
+          target="_blank"
+          rel="noreferrer"
+          className="underline"
+        >
+          FRED® API Terms of Use
+        </a>
+      </p>
+      <p>
+        The Effective Federal Funds Rate data is subject to the Terms of Use posted at newyorkfed.org. The New
+        York Fed is not responsible for publication of the Effective Federal Funds Rate data by FinWords, does
+        not sanction or endorse any particular republication, and has no liability for your use.
+      </p>
+      <p>
+        BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved
+        from BLS.gov.
+      </p>
+    </div>
+  )
+}
+
 export function App() {
   const route = useRoute()
   // 페이지를 오가도 가정이 유지되도록 App에서 보관합니다.
@@ -288,10 +317,14 @@ export function App() {
             )}
 
             <footer className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-              <span>데이터 소스: FRED API · Yahoo Finance Chart JSON · OECD</span>
+              <span>
+                데이터 소스: 미국 재무부 · 뉴욕 연은 · 미국 노동통계국(BLS.gov) · FRED API · Yahoo Finance Chart
+                JSON · OECD
+              </span>
               <span className="tabular-nums">
                 {formatRefreshStatus(overview.refresh)} (KST)
               </span>
+              <SourceNotices />
             </footer>
           </>
         )}
